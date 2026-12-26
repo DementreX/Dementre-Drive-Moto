@@ -46,11 +46,15 @@ class ProjectionIntegrationTest {
         panel.onNodeWithText("Настроить CarPlay").performScrollTo().assertIsDisplayed()
         assertTrue(connectCarPlay(context, false).contains("MFi"))
         assertTrue(connectCarPlay(context, true).contains("MFi"))
-        ActivityScenario.launch<SettingsActivity>(receiverSettings(context, true)).use { screen ->
-            screen.onActivity { assertTrue(it.window.attributes.flags and keepOn != 0) }
-        }
         panel.onNodeWithText("Android Auto").performScrollTo().performClick()
         panel.onNodeWithText("Подключить Android Auto").performScrollTo().assertIsDisplayed()
         panel.onNodeWithText("CarPlay").performScrollTo().performClick()
+    }
+
+    @Test fun embeddedCarPlaySettingsKeepTheScreenOn() {
+        val keepOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        ActivityScenario.launch<SettingsActivity>(receiverSettings(context, true)).use { screen ->
+            screen.onActivity { assertTrue(it.window.attributes.flags and keepOn != 0) }
+        }
     }
 }

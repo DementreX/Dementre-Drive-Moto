@@ -18,6 +18,9 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.security.MessageDigest
+import java.io.File
+import java.io.RandomAccessFile
+import java.io.InputStream
 
 @RunWith(AndroidJUnit4::class)
 class UpdateIntegrationTest {
@@ -43,28 +46,46 @@ class UpdateIntegrationTest {
     @Test fun verifiesCachesAndSharesARealSignedUpgrade() = runBlocking {
         val assets = instrumentation.context.assets
         assumeTrue("Build with ci/build-upgrade-fixture.sh", assets.list("").orEmpty().contains("upgrade.apk"))
-        val source = assets.open("upgrade.apk").use { it.readBytes() }
-        val sum = MessageDigest.getInstance("SHA-256").digest(source).joinToString("") { "%02x".format(it) }
-        val release = ReleaseApk("v99.0.0", source.size.toLong(), sum)
-        val file = stageUpdate(context, release) { it.writeBytes(source) }
+        fun metadata(input: InputStream): ReleaseApk = input.use {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(32 * 1024)
+            var size = 0L
+            while (true) {
+                val n = it.read(buffer)
+                if (n == -1) break
+                digest.update(buffer, 0, n)
+                size += n
+            }
+            ReleaseApk("v99.0.0", size, digest.digest().joinToString("") { byte -> "%02x".format(byte) })
+        }
+        fun copyFixture(target: File) {
+            assets.open("upgrade.apk").use { input -> target.outputStream().use { input.copyTo(it) } }
+        }
+        val release = metadata(assets.open("upgrade.apk"))
+        val file = stageUpdate(context, release) { copyFixture(it) }
         val installOnDisposableDevice = InstrumentationRegistry.getArguments().getString("exerciseInstall") == "true"
         try {
             assertEquals(file, stageUpdate(context, release) { fail("Already cached") })
             val uri: Uri = FileProvider.getUriForFile(context, context.packageName + ".updates", file)
-            assertEquals(source.size, context.contentResolver.openInputStream(uri)!!.use { it.readBytes().size })
-            file.writeBytes(source.copyOf().apply { this[100] = (this[100].toInt() xor 1).toByte() })
+            assertEquals(release, metadata(requireNotNull(context.contentResolver.openInputStream(uri))))
+            RandomAccessFile(file, "rw").use { apk ->
+                apk.seek(100)
+                val old = apk.readUnsignedByte()
+                apk.seek(100)
+                apk.writeByte(old xor 1)
+            }
             try {
                 verifyUpdate(context, file, release)
                 fail("Modified APK accepted")
             } catch (_: InvalidUpdate) { }
-            assertEquals(file, stageUpdate(context, release) { it.writeBytes(source) })
+            assertEquals(file, stageUpdate(context, release) { copyFixture(it) })
             try {
                 verifyUpdate(context, file, release.copy(tag = "v99.0.1"))
                 fail("Mismatching APK version accepted")
             } catch (_: InvalidUpdate) { }
             if (installOnDisposableDevice) {
                 val prefs = Updates.prefs(context)
-                prefs.edit().putString("tag", release.tag).putString("digest", sum)
+                prefs.edit().putString("tag", release.tag).putString("digest", release.sha256)
                     .putLong("size", release.size).putBoolean("enabled", true).commit()
                 if (Build.VERSION.SDK_INT >= 31) {
                     assertTrue(context.packageManager.canRequestPackageInstalls())
