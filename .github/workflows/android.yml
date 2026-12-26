@@ -34,6 +34,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Build app and instrumentation APKs
+        run: gradle assembleDebug assembleDebugAndroidTest
       - name: Fetch receiver for integration tests
         run: |
           curl --fail --location --retry 3 --output "$RUNNER_TEMP/receiver.apk" https://github.com/andreknieriem/open-headunit/releases/download/v.4.2.2/com.andrerinas.headunitrevived_4.2.2.apk
