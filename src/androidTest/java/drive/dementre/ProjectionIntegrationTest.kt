@@ -1,5 +1,6 @@
 package drive.dementre
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.andrerinas.openheadunit.aap.AapService
 import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeActivity
@@ -42,7 +44,8 @@ class ProjectionIntegrationTest {
     @Test fun displayStaysOnDuringSetupAndNoIdentityCannotStartCarPlay() {
         val keepOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         panel.runOnIdle { assertTrue(panel.activity.window.attributes.flags and keepOn != 0) }
-        panel.onNodeWithText("Скорость GPS").performScrollTo().assertIsDisplayed()
+        panel.onNodeWithText("Спидометр GPS").performScrollTo().assertIsDisplayed()
+        panel.onNodeWithText("Яндекс ×2").performScrollTo().assertIsDisplayed()
         panel.onNodeWithText("CarPlay").performScrollTo().performClick()
         panel.onNodeWithText("Настроить CarPlay").performScrollTo().assertIsDisplayed()
         panel.onNodeWithText("Wi-Fi").performScrollTo().performClick()
@@ -60,6 +63,42 @@ class ProjectionIntegrationTest {
         panel.onNodeWithText("Android Auto").performScrollTo().performClick()
         panel.onNodeWithText("Подключить Android Auto").performScrollTo().assertIsDisplayed()
         panel.onNodeWithText("CarPlay").performScrollTo().performClick()
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 28)
+    fun gpsAndYandexSwitchesAreIndependentAndSurviveRecreation() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        automation.grantRuntimePermission(context.packageName, Manifest.permission.ACCESS_COARSE_LOCATION)
+        automation.grantRuntimePermission(context.packageName, Manifest.permission.ACCESS_FINE_LOCATION)
+        val prefs = context.getSharedPreferences("dashboard", Context.MODE_PRIVATE)
+        val old = prefs.all
+        try {
+            prefs.edit().remove(SPEED_ENABLED).remove(YANDEX_ZOOM).apply()
+            panel.activityRule.scenario.recreate()
+            val gps = panel.onNodeWithText("Спидометр GPS")
+            val zoom = panel.onNodeWithText("Яндекс ×2")
+            gps.assertIsOn().performClick()
+            gps.assertIsOff()
+            panel.onNodeWithText("км/ч").assertDoesNotExist()
+            zoom.assertIsOn()
+            panel.activityRule.scenario.recreate()
+            gps.assertIsOff()
+            zoom.assertIsOn().performClick()
+            zoom.assertIsOff()
+            gps.performClick().assertIsOn()
+            panel.onNodeWithText("км/ч").assertIsDisplayed()
+            panel.activityRule.scenario.recreate()
+            gps.assertIsOn()
+            zoom.assertIsOff()
+            zoom.performClick().assertIsOn()
+            panel.onNodeWithText("км/ч").assertIsDisplayed()
+        } finally {
+            val edit = prefs.edit()
+            for (key in listOf(SPEED_ENABLED, YANDEX_ZOOM)) {
+                if (key in old) edit.putBoolean(key, old[key] as Boolean) else edit.remove(key)
+            }
+            edit.apply()
+        }
     }
 
     @Test fun embeddedCarPlaySettingsKeepTheScreenOn() {
