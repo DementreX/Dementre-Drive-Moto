@@ -8,7 +8,10 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -60,7 +63,9 @@ class Dashboard : ComponentActivity() {
                     }
                     devices = usb?.deviceList?.values?.sortedBy { it.deviceId }.orEmpty()
                     headset = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
-                        it.type in setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET)
+                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
                     }
                     delay(2000)
                 }
@@ -93,6 +98,19 @@ class Dashboard : ComponentActivity() {
                             openApp(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC))
                         }, modifier = Modifier.fillMaxWidth().heightIn(min = if (motorcycle) 84.dp else 48.dp)) {
                             Text("Музыка")
+                        }
+                        if (motorcycle) {
+                            Text("Управление плеером", style = MaterialTheme.typography.titleMedium)
+                            listOf(
+                                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE to "Воспроизведение / пауза",
+                                KeyEvent.KEYCODE_MEDIA_NEXT to "Следующий трек"
+                            ).forEach { (key, title) ->
+                                OutlinedButton(onClick = {
+                                    val now = SystemClock.uptimeMillis()
+                                    audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0))
+                                    audio.dispatchMediaKeyEvent(KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, key, 0))
+                                }, modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)) { Text(title) }
+                            }
                         }
                         var diagnostics by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                         OutlinedButton(onClick = { diagnostics = !diagnostics }) {
