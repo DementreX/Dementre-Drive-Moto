@@ -102,10 +102,20 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 } else {
                     val previous = Updates.ready(ctx)
                     prefs.edit().putString("status", "Загружаем и проверяем ${release.tag}…").apply()
-                    stageUpdate(ctx, release)
+                    val apk = stageUpdate(ctx, release)
                     prefs.edit().putString("tag", release.tag).putString("digest", release.sha256).putLong("size", release.size)
                         .putLong("checked", System.currentTimeMillis()).putString("status", "APK проверен").apply()
-                    if (release != previous) Updates.notifyReady(ctx, release)
+                    if (!inputData.getBoolean("manual", false)) {
+                        try { attemptAutoInstall(ctx, release, apk) }
+                        catch (_: SecurityException) {
+                            prefs.edit().putString("status", "Нужно подтверждение Android").apply()
+                        } catch (_: IOException) {
+                            prefs.edit().putString("status", "Не удалось запустить автоустановку").apply()
+                        } catch (_: IllegalStateException) {
+                            prefs.edit().putString("status", "Системный установщик занят").apply()
+                        }
+                    }
+                    if (release != previous && prefs.getInt("session", -1) < 0) Updates.notifyReady(ctx, release)
                 }
                 // An installer can still hold a URI to the previous verified file.
                 val expired = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)

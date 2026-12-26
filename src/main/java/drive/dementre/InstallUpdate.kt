@@ -79,9 +79,21 @@ class UpdatesActivity : ComponentActivity() {
                 finally { busy = false }
             }
         }
+        var installAfterGrant by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+        var sourceAllowed by remember { mutableStateOf(packageManager.canRequestPackageInstalls()) }
         val allowInstall = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            if (packageManager.canRequestPackageInstalls()) install()
-            else message = "Для установки требуется разрешение Android"
+            sourceAllowed = packageManager.canRequestPackageInstalls()
+            if (sourceAllowed && installAfterGrant) install()
+            if (!sourceAllowed) message = "Для установки требуется разрешение Android"
+            installAfterGrant = false
+        }
+        fun requestInstallAccess(forCurrentApk: Boolean) {
+            installAfterGrant = forCurrentApk
+            try {
+                allowInstall.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            } catch (_: android.content.ActivityNotFoundException) {
+                message = "Разрешите установку из этого источника в настройках Android"
+            }
         }
         var notifyAllowed by remember { mutableStateOf(Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) }
@@ -96,17 +108,16 @@ class UpdatesActivity : ComponentActivity() {
                 Text("Автообновления", Modifier.weight(1f))
                 Switch(checked = state.enabled, onCheckedChange = { Updates.setEnabled(this@UpdatesActivity, it) })
             }
-            Text("При запуске и примерно раз в 12 часов приложение проверяет релизы и загружает новый APK при наличии интернета. Установку подтверждаете вы.")
+            Text("При запуске и примерно раз в 12 часов приложение проверяет релизы и загружает новый APK при наличии интернета. На Android 12+ приложение запрашивает автоматическую установку, если она разрешена системой. При необходимости Android попросит подтверждение.")
+            if (Build.VERSION.SDK_INT >= 31 && state.enabled && !sourceAllowed) {
+                OutlinedButton(onClick = { requestInstallAccess(false) }) { Text("Разрешить установку из этого источника") }
+            }
             Text(state.status)
             state.ready?.let { release ->
                 Button(enabled = !busy, onClick = {
                     message = ""
                     if (packageManager.canRequestPackageInstalls()) install()
-                    else try {
-                        allowInstall.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
-                    } catch (_: android.content.ActivityNotFoundException) {
-                        message = "Разрешите установку из этого источника в настройках Android"
-                    }
+                    else requestInstallAccess(true)
                 }) { Text("Установить ${release.tag}") }
             }
             OutlinedButton(onClick = { message = ""; Updates.enqueue(this@UpdatesActivity, manual = true) }) { Text("Проверить сейчас") }
