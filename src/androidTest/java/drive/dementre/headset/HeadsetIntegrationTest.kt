@@ -41,15 +41,17 @@ class HeadsetIntegrationTest {
         device.pressBack()
     }
 
-    @Test fun profileUsesOnlyReceiverAudioSettings() {
-        val phone = headsetSettings(HeadsetPairing.Phone).getJSONObject("settings")
-        assertEquals(2, phone.length())
-        assertFalse(phone.getBoolean("enable-audio-sink"))
-        assertFalse(phone.getBoolean("use-head-unit-microphone"))
-        val display = headsetSettings(HeadsetPairing.Display).getJSONObject("settings")
-        assertEquals(4, display.getInt("mic-input-source"))
-        assertTrue(display.getBoolean("enable-audio-sink"))
-        assertEquals(AudioManager.STREAM_MUSIC, display.getInt("media-audio-stream"))
+    @Test fun helmetProfileUsesEmbeddedReceiverAudioTracks() {
+        val settings = com.andrerinas.openheadunit.App.provide(context).settings
+        applyHeadsetSettings(settings, false)
+        assertFalse(settings.enableAudioSink)
+        assertFalse(settings.useHeadUnitMicrophone)
+        applyHeadsetSettings(settings)
+        assertEquals(4, settings.micInputSource)
+        assertTrue(settings.enableAudioSink)
+        assertFalse(settings.separateAudioStreams)
+        assertFalse(settings.useAAudioOutput)
+        assertEquals(AudioManager.STREAM_MUSIC, settings.mediaAudioStream)
     }
 
     @Test fun disconnectedDeviceNeverFallsBackToBuiltInAudio() = runBlocking {

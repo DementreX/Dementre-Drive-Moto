@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -51,7 +52,7 @@ class Dashboard : ComponentActivity() {
         val usb = getSystemService(UsbManager::class.java)
         val audio = getSystemService(AudioManager::class.java)
         setContent {
-            var motorcycle by remember { mutableStateOf(prefs.getBoolean("motorcycle", false)) }
+            var motorcycle by remember { mutableStateOf(prefs.getBoolean("motorcycle", true)) }
             var wifi by remember { mutableStateOf(false) }
             var devices by remember { mutableStateOf(emptyList<android.hardware.usb.UsbDevice>()) }
             LaunchedEffect(dashboardStarted) {
@@ -64,19 +65,26 @@ class Dashboard : ComponentActivity() {
                     delay(2000)
                 }
             }
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(colorScheme = darkColorScheme(
+                primary = Color(0xFF71E1C5), onPrimary = Color(0xFF062C28),
+                surface = Color(0xFF0B151D), surfaceVariant = Color(0xFF1F303D),
+                secondaryContainer = Color(0xFF214C4A), onSecondaryContainer = Color(0xFFB7F6E7)
+            )) {
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text("Dementre Drive", style = MaterialTheme.typography.headlineLarge)
-                        Text(if (motorcycle) "Motorcycle Mode" else "Car Mode")
-                        Button(onClick = {
-                            motorcycle = !motorcycle
-                            prefs.edit().putBoolean("motorcycle", motorcycle).apply()
-                        }, modifier = Modifier.heightIn(min = if (motorcycle) 72.dp else 48.dp)) {
-                            Text(if (motorcycle) "Перейти в Car Mode" else "Перейти в Motorcycle Mode")
+                        Text("Dementre Drive", style = MaterialTheme.typography.headlineMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            listOf(true to "Мото", false to "Авто").forEach { (moto, label) ->
+                                FilterChip(selected = motorcycle == moto, onClick = {
+                                    motorcycle = moto
+                                    prefs.edit().putBoolean("motorcycle", moto).apply()
+                                }, label = { Text(label) })
+                            }
                         }
-                        ProjectionPanel(dashboardStarted, motorcycle)
+                        ProjectionPanel(dashboardStarted, motorcycle, devices)
+                        HeadsetPanel(dashboardStarted, audio)
+                        Text("На этом Android", style = MaterialTheme.typography.titleMedium)
                         Button(onClick = {
                             openApp(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=")))
                         }, modifier = Modifier.fillMaxWidth().heightIn(min = if (motorcycle) 84.dp else 48.dp)) {
@@ -100,7 +108,6 @@ class Dashboard : ComponentActivity() {
                                 }, modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)) { Text(title) }
                             }
                         }
-                        HeadsetPanel(dashboardStarted, audio)
                         var diagnostics by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                         OutlinedButton(onClick = { diagnostics = !diagnostics }) {
                             Text(if (diagnostics) "Скрыть диагностику" else "Диагностика подключения")
@@ -114,6 +121,9 @@ class Dashboard : ComponentActivity() {
                             }
                         }
                         UpdateButton()
+                        TextButton(onClick = {
+                            openApp(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/DementreX/Dementre-Drive-Moto")))
+                        }) { Text("Исходный код · Open Headunit 4.2.2 · AGPLv3") }
                         OutlinedButton(onClick = {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/DementreX/Dementre-Drive-Moto/releases"))
                             try { startActivity(intent) } catch (_: android.content.ActivityNotFoundException) {

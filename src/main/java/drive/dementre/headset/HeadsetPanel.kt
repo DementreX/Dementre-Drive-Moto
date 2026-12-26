@@ -37,7 +37,7 @@ private data class Check(val microphone: Boolean, val port: HeadsetPort)
 private fun HeadsetControls(visible: Boolean, audio: AudioManager) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("headset-routes", Context.MODE_PRIVATE) }
-    var mediaKey by remember { mutableStateOf(prefs.getString("media", null)) }
+    var mediaKey by remember { mutableStateOf(prefs.getString("media", null) ?: ProjectionRouteBinding.transientMedia) }
     var voiceKey by remember { mutableStateOf(prefs.getString("voice", null)) }
     var media by remember { mutableStateOf(emptyList<HeadsetPort>()) }
     var voice by remember { mutableStateOf(emptyList<HeadsetPort>()) }
@@ -105,7 +105,7 @@ private fun HeadsetControls(visible: Boolean, audio: AudioManager) {
         check = null
     }
 
-    Text("Подключите гарнитуру к этому устройству через сопряжение с телефоном. Для FODSPORTS выберите режим Phone pairing в инструкции вашей модели.")
+    Text("Сопрягите гарнитуру с этим Android. Выбранный выход используется для музыки и навигации проекции. Для FODSPORTS выберите режим Phone pairing в инструкции вашей модели.")
     OutlinedButton(onClick = {
         try { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
         catch (_: ActivityNotFoundException) { result = "Откройте настройки Bluetooth через системное меню" }
@@ -117,13 +117,25 @@ private fun HeadsetControls(visible: Boolean, audio: AudioManager) {
     }
     ProjectionAudioSetup()
     fun choose(pref: String, port: HeadsetPort) {
-        if (pref == "media") mediaKey = port.key else voiceKey = port.key
-        prefs.edit().putString(pref, port.key.takeIf { port.address != null }).apply()
+        if (pref == "media") {
+            mediaKey = port.key
+            ProjectionRouteBinding.transientMedia = port.key.takeIf { port.address == null }
+        } else voiceKey = port.key
+        prefs.edit().putString(pref, port.key.takeIf { port.address != null }).apply {
+            if (pref == "media") putLong("mediaChange", System.nanoTime())
+        }.apply()
         result = ""
     }
     val output = selectedPort(media, mediaKey)
     val mic = selectedPort(voice, voiceKey)
     PortList("Музыка и навигация", media, output, mediaKey, check == null) { choose("media", it) }
+    if (mediaKey != null) {
+        OutlinedButton(onClick = {
+            mediaKey = null
+            ProjectionRouteBinding.transientMedia = null
+            prefs.edit().remove("media").putLong("mediaChange", System.nanoTime()).apply()
+        }) { Text("Вернуть системный выход") }
+    }
     if (output != null) OutlinedButton(enabled = check == null, onClick = {
         result = ""; check = Check(false, output)
     }) { Text("Проверить звук") }

@@ -1,0 +1,78 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only the receiver components. Dashboard owns the launcher and the updater. -->
+    <uses-feature android:name="android.hardware.wifi" android:required="false"/>
+    <uses-feature android:name="android.hardware.location" android:required="false"/>
+    <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
+    <uses-feature android:name="android.hardware.location.network" android:required="false"/>
+    <queries>
+        <package android:name="com.google.android.projection.gearhead"/>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+    </queries>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <application>
+        <activity android:name=".main.MainActivity" android:theme="@style/SplashTheme"
+            android:exported="false" android:launchMode="singleTask" android:configChanges="keyboardHidden|uiMode"/>
+        <activity android:name=".main.SettingsActivity" android:theme="@style/AppTheme"
+            android:exported="false" android:windowSoftInputMode="stateHidden|adjustResize"/>
+        <activity android:name=".main.OnboardingActivity" android:theme="@style/AppTheme"
+            android:taskAffinity="${applicationId}.onboarding" android:exported="false" android:excludeFromRecents="true"/>
+        <activity android:name=".main.AutomationActivity" android:theme="@style/AppTheme"
+            android:excludeFromRecents="true" android:exported="false" android:noHistory="true"/>
+        <activity android:name=".connection.carplaynative.CarPlayNativeActivity"
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:exported="false" android:launchMode="singleTask" android:theme="@style/AppTheme"/>
+        <activity android:name=".connection.carplaybox.CarPlayBoxActivity"
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:exported="false" android:launchMode="singleTask" android:theme="@style/AppTheme"/>
+        <activity android:name=".aap.AapProjectionActivity"
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:exported="false" android:launchMode="singleTask" android:resizeableActivity="true"
+            android:supportsPictureInPicture="true" android:theme="@style/AppTheme"/>
+        <activity android:name=".connection.self.PermissionTrampolineActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" android:exported="false"/>
+        <activity android:name=".app.UsbAttachedActivity" android:exported="true"
+            android:excludeFromRecents="true" android:launchMode="singleTop" android:noHistory="true"
+            android:taskAffinity="" android:theme="@style/AppTheme.Translucent">
+            <intent-filter><action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"/></intent-filter>
+            <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/usb_device_filter"/>
+        </activity>
+        <service android:name=".aap.AapService" android:exported="false"
+            android:foregroundServiceType="connectedDevice|mediaPlayback|microphone">
+            <intent-filter><action android:name="android.intent.action.MEDIA_BUTTON"/></intent-filter>
+        </service>
+        <service android:name=".location.GpsLocationService" android:exported="false"/>
+        <service android:name=".main.FloatingButtonService" android:exported="false"/>
+        <receiver android:name=".connection.usb.UsbPermissionResultReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="com.andrerinas.openheadunit.ACTION_USB_DEVICE_PERMISSION"/>
+                <data android:scheme="ohu-usb-ask"/>
+                <data android:scheme="ohu-usb-recovery"/>
+            </intent-filter>
+        </receiver>
+        <receiver android:name="androidx.media.session.MediaButtonReceiver" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MEDIA_BUTTON"/></intent-filter>
+        </receiver>
+        <receiver android:name=".automation.AutomationReceiver" android:exported="false"/>
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/provider_paths"/>
+        </provider>
+    </application>
+</manifest>

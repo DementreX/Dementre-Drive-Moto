@@ -1,0 +1,149 @@
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/App.kt b/app/src/main/java/com/andrerinas/openheadunit/App.kt
+index 6f90f77..e631346 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/App.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/App.kt
+@@ -31,5 +31,5 @@ import com.andrerinas.openheadunit.main.FloatingButtonManager
+ import java.io.File
+
+-class App : Application(), Application.ActivityLifecycleCallbacks {
++open class App : Application(), Application.ActivityLifecycleCallbacks {
+
+     private var startedActivityCount = 0
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt b/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
+index f2f8a31..41cadbd 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
+@@ -4625,4 +4625,14 @@ class AapService : Service() {
+                 // observer in observeConnectionState() handles the rest — nothing to do here.
+             }
++            ACTION_DRIVE_CARPLAY_WIFI -> {
++                if (CarPlayNativeWiring.enabled(this) && settings.showsWifi()) {
++                    serviceScope.launch(Dispatchers.IO) {
++                        carPlayWirelessManager?.let { manager ->
++                            manager.setPromptHold(false)
++                            if (!manager.isListening) manager.start()
++                        }
++                    }
++                }
++            }
+             ACTION_CHECK_USB             -> usbLauncherManager.checkOnRequest(
+                 userRequested = intent?.getBooleanExtra(EXTRA_USER_REQUESTED, false) == true,
+@@ -5024,4 +5034,5 @@ class AapService : Service() {
+         const val ACTION_NATIVE_AA_PROMPT_DISMISSED = "com.andrerinas.openheadunit.ACTION_NATIVE_AA_PROMPT_DISMISSED"
+         const val ACTION_NEARBY_CONNECT             = "com.andrerinas.openheadunit.ACTION_NEARBY_CONNECT"
++        const val ACTION_DRIVE_CARPLAY_WIFI = "drive.dementre.CARPLAY_WIFI"
+         const val ACTION_CHECK_USB                 = "com.andrerinas.openheadunit.ACTION_CHECK_USB"
+         const val ACTION_STOP_SERVICE              = "com.andrerinas.openheadunit.aap.action.STOP_SERVICE"
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt
+index a5262e7..02fd150 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt
+@@ -175,5 +175,5 @@ object CarPlayNativeWiring {
+                 )
+             },
+-            product = CarPlayNativeProduct("Open Headunit", "OpenHeadunit1,1", "Open Headunit", BuildConfig.VERSION_NAME, "1.0"),
++            product = CarPlayNativeProduct("Dementre Drive", "DementreDrive1,1", "DementreX", BuildConfig.VERSION_NAME, "1.0"),
+             displaySize = { metrics.widthPixels to metrics.heightPixels },
+             densityDpi = { metrics.densityDpi },
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
+index d70d927..9f6a03d 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
+@@ -75,5 +75,5 @@ class CarPlayWirelessManager(
+         File(CarPlayIdentityFile.privateDir(appContext), "carplay/airplay"),
+     )
+-    private val product = CarPlayNativeProduct("Open Headunit", "OpenHeadunit1,1", "Open Headunit", BuildConfig.VERSION_NAME, "1.0")
++    private val product = CarPlayNativeProduct("Dementre Drive", "DementreDrive1,1", "DementreX", BuildConfig.VERSION_NAME, "1.0")
+     private val base64: (String) -> ByteArray = { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }
+
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/decoder/audio/PcmOutput.kt b/app/src/main/java/com/andrerinas/openheadunit/decoder/audio/PcmOutput.kt
+index a18b327..215174e 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/decoder/audio/PcmOutput.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/decoder/audio/PcmOutput.kt
+@@ -45,4 +45,5 @@ internal class AudioTrackPcmOutput(
+ ) : PcmOutput {
+     private val track: AudioTrack
++    private val route: AutoCloseable?
+     private var equalizer: Equalizer? = null
+     private val requestedBytes: Int
+@@ -71,4 +72,5 @@ internal class AudioTrackPcmOutput(
+             error("AudioTrack did not initialize")
+         }
++        route = drive.receiver.ProjectionOutput.bind?.invoke(track)
+         if (attachHwDsp) {
+             try { equalizer = Equalizer(0, track.audioSessionId).also { it.enabled = true } } catch (_: Exception) { }
+@@ -194,5 +196,5 @@ internal class AudioTrackPcmOutput(
+     }
+     override fun close() {
+-        try { track.pause(); track.flush() } finally { equalizer?.release(); track.release() }
++        try { route?.close(); track.pause(); track.flush() } finally { equalizer?.release(); track.release() }
+     }
+ }
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt b/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
+index 05e6185..a906d58 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
+@@ -6125,62 +6125,5 @@ class SettingsFragment : Fragment() {
+     private fun handleCheckForUpdates() {
+         val ctx = context ?: return
+-        ToastUtils.showToast(ctx, R.string.checking_for_updates, Toast.LENGTH_SHORT, force = true)
+-
+-        viewLifecycleOwner.lifecycleScope.launch {
+-            val result = UpdateChecker.check(ctx)
+-            if (!isAdded) return@launch
+-
+-            result.fold(
+-                onSuccess = { info ->
+-                    if (info.isUpdateAvailable) {
+-                        val message = if (info.isPlayStore) {
+-                            getString(R.string.update_available_playstore_message, info.latestVersionName)
+-                        } else {
+-                            getString(R.string.update_available_github_message, info.latestVersionName)
+-                        }
+-
+-                        val builder = MaterialAlertDialogBuilder(ctx, R.style.DarkAlertDialog)
+-                            .setTitle(R.string.update_available_title)
+-                            .setMessage(message)
+-                            .setNegativeButton(R.string.cancel, null)
+-
+-                        if (info.isPlayStore) {
+-                            builder.setPositiveButton(R.string.open_play_store) { _, _ ->
+-                                UpdateChecker.openPlayStore(ctx)
+-                            }
+-                        } else {
+-                            val (primary, secondary) = UpdateLinkPolicy.choices(info.apkUrl)
+-                            val open = { choice: UpdateLinkPolicy.Choice ->
+-                                val apk = choice == UpdateLinkPolicy.Choice.APK
+-                                val link = if (apk) info.apkUrl ?: info.releaseUrl else info.releaseUrl
+-                                AppLog.i("SettingsFragment: opening update link (${if (apk) "apk" else "release page"}) $link")
+-                                UpdateChecker.openGitHubReleases(ctx, link)
+-                            }
+-                            val label = { choice: UpdateLinkPolicy.Choice ->
+-                                if (choice == UpdateLinkPolicy.Choice.APK) R.string.download_apk else R.string.open_github_releases
+-                            }
+-                            builder.setPositiveButton(label(primary)) { _, _ -> open(primary) }
+-                            if (secondary != null) {
+-                                builder.setNeutralButton(label(secondary)) { _, _ -> open(secondary) }
+-                            }
+-                        }
+-                        builder.show()
+-                    } else {
+-                        MaterialAlertDialogBuilder(ctx, R.style.DarkAlertDialog)
+-                            .setTitle(R.string.update_not_available_title)
+-                            .setMessage(getString(R.string.update_not_available_message, info.currentVersionName))
+-                            .setPositiveButton(android.R.string.ok, null)
+-                            .show()
+-                    }
+-                },
+-                onFailure = {
+-                    MaterialAlertDialogBuilder(ctx, R.style.DarkAlertDialog)
+-                        .setTitle(R.string.check_for_updates)
+-                        .setMessage(R.string.update_check_failed)
+-                        .setPositiveButton(android.R.string.ok, null)
+-                        .show()
+-                }
+-            )
+-        }
++        startActivity(Intent().setClassName(ctx, "drive.dementre.UpdatesActivity"))
+     }
+ }

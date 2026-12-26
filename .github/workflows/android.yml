@@ -10,14 +10,15 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;34.0.0'
+          packages: 'platform-tools platforms;android-36 build-tools;34.0.0 ndk;29.0.14206865 cmake;3.22.1'
+      - run: bash ci/prepare-receiver.sh
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle testDebugUnitTest lintDebug assembleDebug assembleRelease
+      - run: gradle :testDebugUnitTest :lintDebug :assembleDebug :assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: Dementre-Drive-debug
@@ -38,16 +39,16 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
+      - run: bash ci/prepare-receiver.sh
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;34.0.0 ndk;29.0.14206865 cmake;3.22.1'
       - name: Build app and instrumentation APKs
         run: bash ci/build-upgrade-fixture.sh
-      - name: Fetch receiver for integration tests
-        run: |
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/receiver.apk" https://github.com/andreknieriem/open-headunit/releases/download/v.4.2.2/com.andrerinas.headunitrevived_4.2.2.apk
-          echo "fef1e643cdc6a820cb848b2987bed7d67d1f9ba95a42a5e226f467161357a810  $RUNNER_TEMP/receiver.apk" | sha256sum --check
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -59,10 +60,6 @@ jobs:
           arch: x86_64
           script: |
             adb install build/outputs/apk/debug/DementreDrive-debug.apk
-            bash ci/check-dashboard.sh "Скачать Open Headunit"
-            adb install "$RUNNER_TEMP/receiver.apk"
-            adb shell am start -W -n com.andrerinas.headunitrevived/com.andrerinas.openheadunit.main.MainActivity
-            adb shell input keyevent KEYCODE_HOME
-            bash ci/check-dashboard.sh "Подключить Android Auto"
-            gradle connectedDebugAndroidTest || { cat build/outputs/androidTest-results/connected/debug/*/TEST-*.xml; exit 1; }
+            bash ci/check-dashboard.sh "Настроить CarPlay"
+            gradle :connectedDebugAndroidTest || { cat build/outputs/androidTest-results/connected/debug/*/TEST-*.xml; exit 1; }
             bash ci/check-android-upgrade.sh

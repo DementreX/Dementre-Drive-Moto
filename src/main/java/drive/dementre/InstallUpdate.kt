@@ -25,6 +25,8 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.*
 import java.io.File
 
+class UpdateProvider : FileProvider()
+
 private data class UpdateState(val enabled: Boolean, val ready: ReleaseApk?, val status: String)
 @Composable
 private fun updateState(context: Context): UpdateState {

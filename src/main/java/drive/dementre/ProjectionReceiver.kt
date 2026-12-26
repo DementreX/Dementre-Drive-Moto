@@ -1,40 +1,27 @@
 package drive.dementre
 
-import android.app.Activity
-import android.content.BroadcastReceiver
-import android.content.ComponentName
+import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
-import org.json.JSONObject
-import kotlin.coroutines.resume
+import android.os.Build
+import androidx.core.content.ContextCompat
+import com.andrerinas.openheadunit.App
+import com.andrerinas.openheadunit.aap.AapService
+import com.andrerinas.openheadunit.connection.carplaynative.CarPlayIdentityFile
+import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeActivity
+import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeSession.Phase
+import com.andrerinas.openheadunit.connection.wifi.WifiLauncherMode
+import com.andrerinas.openheadunit.decoder.audio.AudioRoutingPolicy
+import com.andrerinas.openheadunit.main.AutomationActivity
+import com.andrerinas.openheadunit.main.SettingsActivity
+import com.andrerinas.openheadunit.utils.Settings
 
-internal const val RECEIVER_PACKAGE = "com.andrerinas.headunitrevived"
-internal const val RECEIVER_RELEASE = "https://github.com/andreknieriem/open-headunit/releases/tag/v.4.2.2"
-
-internal enum class ReceiverInstall { Missing, Incompatible, Ready }
-
-internal fun receiverInstall(context: Context): ReceiverInstall {
-    val pm = context.packageManager
-    return try {
-        @Suppress("DEPRECATION")
-        val info = pm.getPackageInfo(RECEIVER_PACKAGE, 0)
-        @Suppress("DEPRECATION")
-        if (info.versionCode >= 133 && pm.resolveActivity(receiverLink("connect"), 0) != null) {
-            ReceiverInstall.Ready
-        } else ReceiverInstall.Incompatible
-    } catch (_: PackageManager.NameNotFoundException) {
-        ReceiverInstall.Missing
-    }
-}
-
-internal fun receiverLink(command: String, key: String? = null, value: String? = null): Intent {
+internal fun receiverLink(context: Context, command: String, key: String? = null, value: String? = null): Intent {
     val uri = Uri.Builder().scheme("headunit").authority(command)
     if (key != null && !value.isNullOrBlank()) uri.appendQueryParameter(key, value.trim())
-    return Intent(Intent.ACTION_VIEW, uri.build()).setPackage(RECEIVER_PACKAGE)
+    return Intent(context, AutomationActivity::class.java).setAction(Intent.ACTION_VIEW).setData(uri.build())
 }
 
 internal fun validPhoneAddress(address: String): Boolean {
@@ -44,64 +31,101 @@ internal fun validPhoneAddress(address: String): Boolean {
     }
 }
 
-private fun commandIntent(command: String) = Intent("com.andrerinas.openheadunit.ACTION_" + command)
-    .setComponent(ComponentName(RECEIVER_PACKAGE, "com.andrerinas.openheadunit.automation.AutomationReceiver"))
-
-internal fun raiseProjection(context: Context) {
-    context.sendBroadcast(commandIntent("RAISE_PROJECTION"))
+internal fun receiverSettings(context: Context, carPlay: Boolean): Intent {
+    val settings = App.provide(context).settings
+    if (carPlay && !settings.showsCarPlay()) settings.projectionPlatform = Settings.ProjectionPlatform.BOTH
+    return Intent(context, SettingsActivity::class.java).apply {
+        if (carPlay) putExtra(SettingsActivity.EXTRA_SEARCH_QUERY, "CarPlay")
+    }
 }
 
-internal enum class ReceiverSession { Unknown, Idle, Wired, Wifi }
+internal fun wirelessPermissions(sdk: Int): List<String> = buildList {
+    if (sdk >= 31) {
+        add(Manifest.permission.BLUETOOTH_CONNECT)
+        add(Manifest.permission.BLUETOOTH_SCAN)
+        add(Manifest.permission.BLUETOOTH_ADVERTISE)
+    }
+    if (sdk >= 33) add(Manifest.permission.NEARBY_WIFI_DEVICES)
+    else {
+        add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+}
 
-private suspend fun receiverReply(context: Context, intent: Intent): JSONObject? {
-    return withTimeoutOrNull(3500) {
-        suspendCancellableCoroutine { continuation ->
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {
-                    if (!continuation.isActive) return
-                    val reply = resultData?.let { runCatching { JSONObject(it) }.getOrNull() }
-                    continuation.resume(reply)
-                }
-            }
-            context.sendOrderedBroadcast(intent, null, receiver, null, Activity.RESULT_CANCELED, null, null)
+internal fun applyHeadsetSettings(settings: Settings, onDisplay: Boolean = true) {
+    settings.enableAudioSink = onDisplay
+    settings.useHeadUnitMicrophone = onDisplay
+    if (!onDisplay) return
+    settings.mapsAudioOnly = false
+    settings.audioRouting = AudioRoutingPolicy.Mode.STREAMS
+    settings.separateAudioStreams = false
+    settings.mediaAudioStream = AudioManager.STREAM_MUSIC
+    settings.useAAudioOutput = false // Use the AudioTrack output with the selected helmet route.
+    settings.micInputSource = 4 // Open Headunit SCO source for Android Auto
+}
+
+internal data class ProjectionState(
+    val carPlay: Phase = Phase.Idle,
+    val wireless: Boolean = false,
+    val listening: Boolean = false,
+    val live: Boolean = false,
+    val androidAuto: Boolean = false,
+    val androidWifi: Boolean = false
+)
+
+internal fun currentProjection(context: Context): ProjectionState {
+    val service = AapService.instance
+    val wired = service?.carPlayNativeManagerIfMade
+    val radio = service?.carPlayWirelessManagerIfMade
+    val useRadio = radio?.isLive == true || (wired?.isLive != true && radio?.isListening == true)
+    val comm = App.provide(context).commManager
+    return ProjectionState(
+        carPlay = (if (useRadio) radio?.phase?.value else wired?.phase?.value) ?: Phase.Idle,
+        wireless = useRadio,
+        listening = radio?.isListening == true,
+        live = wired?.isLive == true || radio?.isLive == true,
+        androidAuto = comm.isConnected, androidWifi = comm.isWirelessSession
+    )
+}
+
+internal fun sendReceiverCommand(context: Context, action: String) {
+    val intent = Intent(context, AapService::class.java).setAction(action)
+    if (action == AapService.ACTION_CHECK_USB) intent.putExtra(AapService.EXTRA_USER_REQUESTED, true)
+    ContextCompat.startForegroundService(context, intent)
+}
+
+internal fun connectCarPlay(context: Context, wireless: Boolean): String {
+    val component = App.provide(context)
+    if (component.commManager.isBusy) return "Сначала отключите Android Auto"
+    val active = currentProjection(context)
+    if (active.live) {
+        context.startActivity(CarPlayNativeActivity.intent(context))
+        return ""
+    }
+    if (!CarPlayIdentityFile.present(context)) return "Импортируйте MFi Identity"
+    if (wireless && wirelessPermissions(Build.VERSION.SDK_INT).any {
+            context.checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }) return "Разрешите беспроводное подключение в настройках Android"
+    if (active.listening && !wireless) return "Сначала остановите беспроводной приём"
+    component.settings.apply {
+        projectionPlatform = Settings.ProjectionPlatform.CARPLAY
+        connectionModes = setOf(if (wireless) Settings.ConnectionMode.WIFI else Settings.ConnectionMode.USB)
+        carPlayNativeEnabled = true
+        autoStartOnUsb = !wireless
+        if (!wireless) {
+            listenForUsbDevices = true
+            usbConnectOnPlugIn = true
         }
+        applyHeadsetSettings(this)
     }
+    sendReceiverCommand(context, if (wireless) AapService.ACTION_DRIVE_CARPLAY_WIFI else AapService.ACTION_CHECK_USB)
+    return if (wireless) "Запуск беспроводного приёмника…" else "Ищем iPhone. Разрешите доступ к USB и подтвердите доверие на iPhone."
 }
 
-internal suspend fun querySession(context: Context): ReceiverSession {
-    val reply = receiverReply(context, commandIntent("QUERY_STATE"))
-    return when (reply?.opt("connected")) {
-        true -> if (reply.optBoolean("wireless")) ReceiverSession.Wifi else ReceiverSession.Wired
-        false -> ReceiverSession.Idle
-        else -> ReceiverSession.Unknown
+internal fun prepareAndroidAuto(context: Context, wireless: Boolean, byAddress: Boolean) {
+    App.provide(context).settings.apply {
+        projectionPlatform = Settings.ProjectionPlatform.ANDROID_AUTO
+        connectionModes = setOf(if (wireless) Settings.ConnectionMode.WIFI else Settings.ConnectionMode.USB)
+        if (wireless) wifiConnectionMode = if (byAddress) WifiLauncherMode.MANUAL else WifiLauncherMode.NATIVE
     }
-}
-
-internal enum class HeadsetPairing { Display, Phone }
-
-internal fun headsetSettings(pairing: HeadsetPairing): JSONObject {
-    val display = pairing == HeadsetPairing.Display
-    val values = JSONObject().put("enable-audio-sink", display).put("use-head-unit-microphone", display)
-    if (display) {
-        values.put("maps-audio-only", false)
-            .put("audio-routing", 1) // Open Headunit STREAMS mode
-            .put("separate-audio-streams", false)
-            .put("media-audio-stream", android.media.AudioManager.STREAM_MUSIC)
-            .put("mic-input-source", 4) // Open Headunit Bluetooth SCO input
-    }
-    return JSONObject().put("format", "open-headunit-settings").put("version", 1).put("settings", values)
-}
-
-internal enum class ProfileResult { Applied, ConfigurationDisabled, Unconfirmed }
-
-internal suspend fun applyHeadsetSettings(context: Context, pairing: HeadsetPairing): ProfileResult {
-    val backup = headsetSettings(pairing)
-    val intent = commandIntent("SET_SETTINGS").putExtra("json", backup.toString())
-    val reply = receiverReply(context, intent) ?: return ProfileResult.Unconfirmed
-    if (reply.optString("error").contains("external configuration is off", ignoreCase = true)) {
-        return ProfileResult.ConfigurationDisabled
-    }
-    return if (reply.optBoolean("ok") && reply.optInt("skipped", -1) == 0 &&
-        reply.optInt("imported", -1) == backup.getJSONObject("settings").length()) ProfileResult.Applied
-    else ProfileResult.Unconfirmed
 }
