@@ -1,0 +1,40 @@
+name: Publish tested release candidate
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Android workflow run containing the APK
+        required: true
+      tag:
+        description: Existing draft candidate tag (vX.Y.Z-rc.N)
+        required: true
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Validate source and draft
+        shell: bash
+        run: |
+          set -eu
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]
+          run=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+          jq -e --arg repo "$GH_REPO" '.path == ".github/workflows/android.yml" and .event == "push" and .head_branch == "main" and .head_repository.full_name == $repo and .conclusion == "success"' <<< "$run"
+          sha=$(jq -r '.head_sha' <<< "$run")
+          draft=$(gh release view "$TAG" --json isDraft,isPrerelease,targetCommitish)
+          jq -e --arg sha "$sha" '.isDraft and .isPrerelease and .targetCommitish == $sha' <<< "$draft"
+      - name: Publish CI artifact
+        run: |
+          set -eu
+          gh run download "$RUN_ID" -n Dementre-Drive-debug -D apk
+          mv apk/DementreDrive-debug.apk DementreDrive-test.apk
+          gh release upload "$TAG" DementreDrive-test.apk --clobber
+          gh release edit "$TAG" --draft=false --prerelease --latest=false
