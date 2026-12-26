@@ -50,7 +50,10 @@ jobs:
           api-level: 30
           arch: x86_64
           script: |
+            adb install build/outputs/apk/debug/DementreDrive-debug.apk
+            bash ci/check-dashboard.sh "Скачать Open Headunit"
             adb install "$RUNNER_TEMP/receiver.apk"
             adb shell am start -W -n com.andrerinas.headunitrevived/com.andrerinas.openheadunit.main.MainActivity
             adb shell input keyevent KEYCODE_HOME
+            bash ci/check-dashboard.sh "Подключить Android Auto"
             gradle connectedDebugAndroidTest
