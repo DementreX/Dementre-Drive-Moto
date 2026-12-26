@@ -6,11 +6,9 @@ import android.content.Intent
 import android.location.LocationManager
 import android.net.Uri
 import android.provider.Settings
-import android.view.Gravity
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.andrerinas.openheadunit.R
 import com.andrerinas.openheadunit.aap.AapService
 import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeActivity
+import com.andrerinas.openheadunit.connection.carplaynative.airplay.AirPlayTouchReport
 
 @Composable
 private fun SpeedBadge() {
@@ -78,6 +77,7 @@ internal fun DriveHeader(
     val prefs = remember(context) { context.getSharedPreferences("dashboard", Context.MODE_PRIVATE) }
     var enabled by remember { mutableStateOf(prefs.getBoolean(SPEED_ENABLED, true)) }
     var zoom by remember { mutableStateOf(prefs.getBoolean(YANDEX_ZOOM, true)) }
+    var keys by remember { mutableStateOf(prefs.getBoolean(LARGE_KEYS, true)) }
     var denied by remember { mutableStateOf(false) }
     var precise by remember(visible) { mutableStateOf(context.hasPreciseLocation()) }
     fun enable(value: Boolean) {
@@ -90,11 +90,7 @@ internal fun DriveHeader(
         enable(precise)
     }
     val showing = enabled && precise
-    if (visible && showing) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { SpeedBadge() }
-    } else {
-        Text("Dementre Drive", style = MaterialTheme.typography.headlineMedium)
-    }
+    Text("Dementre Drive", style = MaterialTheme.typography.headlineMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(true to "Мото", false to "Авто").forEach { (moto, label) ->
             FilterChip(selected = motorcycle == moto, onClick = { setMode(moto) }, label = { Text(label) })
@@ -109,7 +105,12 @@ internal fun DriveHeader(
             zoom = value
             prefs.edit().putBoolean(YANDEX_ZOOM, zoom).apply()
         }
+        SpeedSwitch("Крупные кнопки набора", keys) { value ->
+            keys = value
+            prefs.edit().putBoolean(LARGE_KEYS, value).apply()
+        }
     }
+    if (showing) Text("Спидометр появится на карте в CarPlay.", style = MaterialTheme.typography.bodySmall)
     if (denied && !precise) {
         Text("Для спидометра нужен доступ к точной геопозиции во время использования приложения.")
         TextButton(onClick = { open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -124,7 +125,7 @@ internal fun DriveHeader(
 
 private const val SPEED_TAG = "drive.dementre.speed"
 
-/** Both readouts sit above the video and below the connection screen. */
+/** The overlays sit above the video and below the connection screen. */
 internal fun CarPlayNativeActivity.showSpeed(show: Boolean) {
     val container = findViewById<FrameLayout>(R.id.carplay_box_container) ?: return
     container.findViewWithTag<View>(SPEED_TAG)?.let { container.removeView(it) }
@@ -132,23 +133,21 @@ internal fun CarPlayNativeActivity.showSpeed(show: Boolean) {
     val prefs = getSharedPreferences("dashboard", Context.MODE_PRIVATE)
     val gps = hasPreciseLocation() && prefs.getBoolean(SPEED_ENABLED, true)
     val zoom = prefs.getBoolean(YANDEX_ZOOM, true)
-    if (!gps && !zoom) return
+    val keys = prefs.getBoolean(LARGE_KEYS, true)
+    if (!gps && !zoom && !keys) return
     val video = findViewById<SurfaceView>(R.id.carplay_box_view) ?: return
-    val layer = CarPlaySpeedLayer(this, video, pictureSize = {
-        val service = AapService.instance
-        val wired = service?.carPlayNativeManagerIfMade
-        val wireless = service?.carPlayWirelessManagerIfMade
-        when {
-            wired?.isLive == true -> wired.videoSize.value
-            wireless?.isLive == true -> wireless.videoSize.value
-            else -> null
-        }
-    }, zoom = zoom)
-    layer.tag = SPEED_TAG
-    if (gps) {
-        layer.addView(ComposeView(this).apply { setContent { SpeedBadge() } },
-            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END))
+    val service = AapService.instance ?: return
+    val wired = service.carPlayNativeManagerIfMade?.takeIf { it.isLive }
+    val wireless = if (wired == null) service.carPlayWirelessManagerIfMade?.takeIf { it.isLive } else null
+    val layer = CarPlaySpeedLayer(this, video,
+        pictureSize = { wired?.videoSize?.value ?: wireless?.videoSize?.value },
+        zoom = zoom, largeKeys = keys,
+        gps = if (gps) ComposeView(this).apply { setContent { SpeedBadge() } } else null
+    ) { x, y, down ->
+        val contacts = listOf(AirPlayTouchReport.Contact(0, x, y, down))
+        if (wired != null) wired.sendTouch(contacts) else wireless?.sendTouch(contacts)
     }
+    layer.tag = SPEED_TAG
     val loading = container.findViewById<View>(R.id.carplay_loading_overlay)
     container.addView(layer, container.indexOfChild(loading), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 }

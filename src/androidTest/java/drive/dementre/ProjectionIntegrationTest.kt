@@ -73,28 +73,33 @@ class ProjectionIntegrationTest {
         val prefs = context.getSharedPreferences("dashboard", Context.MODE_PRIVATE)
         val old = prefs.all
         try {
-            prefs.edit().remove(SPEED_ENABLED).remove(YANDEX_ZOOM).apply()
+            prefs.edit().remove(SPEED_ENABLED).remove(YANDEX_ZOOM).remove(LARGE_KEYS).apply()
             panel.activityRule.scenario.recreate()
             val gps = panel.onNodeWithText("Спидометр GPS")
             val zoom = panel.onNodeWithText("Яндекс ×2")
+            val keys = panel.onNodeWithText("Крупные кнопки набора")
+            keys.assertIsOn().performClick()
+            keys.assertIsOff()
             gps.assertIsOn().performClick()
             gps.assertIsOff()
             panel.onNodeWithText("км/ч").assertDoesNotExist()
             zoom.assertIsOn()
             panel.activityRule.scenario.recreate()
             gps.assertIsOff()
+            keys.assertIsOff().performClick()
             zoom.assertIsOn().performClick()
             zoom.assertIsOff()
             gps.performClick().assertIsOn()
-            panel.onNodeWithText("км/ч").assertIsDisplayed()
+            panel.onNodeWithText("км/ч").assertDoesNotExist()
             panel.activityRule.scenario.recreate()
             gps.assertIsOn()
+            keys.assertIsOn()
             zoom.assertIsOff()
             zoom.performClick().assertIsOn()
-            panel.onNodeWithText("км/ч").assertIsDisplayed()
+            panel.onNodeWithText("км/ч").assertDoesNotExist()
         } finally {
             val edit = prefs.edit()
-            for (key in listOf(SPEED_ENABLED, YANDEX_ZOOM)) {
+            for (key in listOf(SPEED_ENABLED, YANDEX_ZOOM, LARGE_KEYS)) {
                 if (key in old) edit.putBoolean(key, old[key] as Boolean) else edit.remove(key)
             }
             edit.apply()
