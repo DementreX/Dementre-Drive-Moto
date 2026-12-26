@@ -48,7 +48,7 @@ kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_1_8) } }
 dependencies {
     implementation("org.conscrypt:conscrypt-android:2.6.1")
     implementation("org.bouncycastle:bcprov-jdk18on:1.79")
-    implementation("com.google.protobuf:protobuf-java:3.25.5")
+    implementation(project(":protocol"))
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("androidx.fragment:fragment-ktx:1.6.2")
     implementation("androidx.media:media:1.6.0")

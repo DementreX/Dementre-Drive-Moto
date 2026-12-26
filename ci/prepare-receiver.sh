@@ -15,6 +15,7 @@ git -C "$source_dir" archive "$commit" app/src/main app/src/playstore/java contr
 if [[ -s headunit/integration.patch ]]; then
     (cd "$work/source" && git apply --whitespace=error -) < headunit/integration.patch
 fi
+mv "$work/source/app/src/main/java/com/andrerinas/openheadunit/aap/protocol/proto" "$work/source/protocol"
 mkdir -p "$work/source/notices"
 mv "$work/source"/{LICENSE,COPYRIGHT_MICHAEL_REID_GPLv3AFFERO.txt,CHANGELOG.md} "$work/source/notices/"
 echo "$commit" > "$work/source/revision"

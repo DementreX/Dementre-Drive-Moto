@@ -7,4 +7,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "DementreDrive"
-include(":headunit")
+include(":headunit", ":protocol")

@@ -92,7 +92,7 @@ class UpdateIntegrationTest {
                     attemptAutoInstall(context, release, file)
                     // Successful replacement terminates this process. Otherwise exercise the confirmation flow.
                     withTimeout(45000) {
-                        while (prefs.getString("manualDigest", null) != sum) delay(100)
+                        while (prefs.getString("manualDigest", null) != release.sha256) delay(100)
                     }
                 }
                 context.startActivity(Intent(context, UpdatesActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
