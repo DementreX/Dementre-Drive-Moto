@@ -1,0 +1,104 @@
+package drive.dementre
+
+import android.content.Context
+import android.content.Intent
+import android.hardware.usb.UsbManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+
+class Dashboard : ComponentActivity() {
+    private fun openApp(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (_: android.content.ActivityNotFoundException) {
+            android.widget.Toast.makeText(this, "Подходящее приложение не установлено", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val prefs = getSharedPreferences("dashboard", Context.MODE_PRIVATE)
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val usb = getSystemService(UsbManager::class.java)
+        val audio = getSystemService(AudioManager::class.java)
+        setContent {
+            var motorcycle by remember { mutableStateOf(prefs.getBoolean("motorcycle", false)) }
+            var wifi by remember { mutableStateOf(false) }
+            var devices by remember { mutableStateOf(emptyList<android.hardware.usb.UsbDevice>()) }
+            var headset by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    wifi = connectivity.allNetworks.any {
+                        connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                    }
+                    devices = usb?.deviceList?.values?.sortedBy { it.deviceId }.orEmpty()
+                    headset = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+                        it.type in setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET)
+                    }
+                    delay(2000)
+                }
+            }
+            var update by remember { mutableStateOf(ReleaseInfo("Проверка обновлений…")) }
+            LaunchedEffect(Unit) {
+                update = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    checkRelease()
+                }
+            }
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("Dementre Drive", style = MaterialTheme.typography.headlineLarge)
+                        Text(if (motorcycle) "Motorcycle Mode" else "Car Mode")
+                        Button(onClick = {
+                            motorcycle = !motorcycle
+                            prefs.edit().putBoolean("motorcycle", motorcycle).apply()
+                        }, modifier = Modifier.heightIn(min = if (motorcycle) 72.dp else 48.dp)) {
+                            Text(if (motorcycle) "Перейти в Car Mode" else "Перейти в Motorcycle Mode")
+                        }
+                        Button(onClick = {
+                            openApp(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=")))
+                        }, modifier = Modifier.fillMaxWidth().heightIn(min = if (motorcycle) 84.dp else 48.dp)) {
+                            Text("Навигация")
+                        }
+                        Button(onClick = {
+                            openApp(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC))
+                        }, modifier = Modifier.fillMaxWidth().heightIn(min = if (motorcycle) 84.dp else 48.dp)) {
+                            Text("Музыка")
+                        }
+                        Text(if (wifi) "Wi-Fi подключён" else "Wi-Fi отключён")
+                        WifiPanel(connectivity)
+                        Text("Обнаружено USB-устройств: " + devices.size)
+                        if (usb != null) devices.forEach { device ->
+                            key(device.deviceId) { UsbPanel(usb, device) }
+                        }
+                        Text(if (headset) "Bluetooth-аудиоустройство доступно" else "Bluetooth-аудиоустройство не обнаружено")
+                        Text("Проекция CarPlay и Android Auto пока недоступна")
+                        Text(update.message)
+                        update.tag?.let { InstallUpdate(it) }
+                        OutlinedButton(onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/DementreX/Dementre-Drive-Moto/releases"))
+                            try { startActivity(intent) } catch (_: android.content.ActivityNotFoundException) {
+                                android.widget.Toast.makeText(this@Dashboard, "Установите браузер для просмотра релизов", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }) { Text("Релизы на GitHub") }
+                    }
+                }
+            }
+        }
+    }
+}
