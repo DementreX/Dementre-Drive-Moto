@@ -12,12 +12,14 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.0"
+        versionCode = providers.gradleProperty("driveVersionCode").get().toInt()
+        versionName = providers.gradleProperty("driveVersionName").get()
     }
+    sourceSets["androidTest"].assets.srcDir(layout.buildDirectory.dir("upgrade-fixtures"))
     buildFeatures { compose = true; buildConfig = true }
 }
 dependencies {
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.7.8")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")

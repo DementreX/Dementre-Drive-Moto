@@ -13,6 +13,7 @@ permissions:
   contents: write
 jobs:
   publish:
+    environment: release
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -20,6 +21,14 @@ jobs:
       RUN_ID: ${{ inputs.run_id }}
       TAG: ${{ inputs.tag }}
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;34.0.0'
       - name: Validate source and draft
         shell: bash
         run: |
@@ -31,10 +40,18 @@ jobs:
           sha=$(jq -r '.head_sha' <<< "$run")
           draft=$(gh release view "$TAG" --json isDraft,isPrerelease,targetCommitish)
           jq -e --arg sha "$sha" '.isDraft and .isPrerelease and .targetCommitish == $sha' <<< "$draft"
-      - name: Publish CI artifact
+      - name: Sign tested release build
+        env:
+          STORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           set -eu
-          gh run download "$RUN_ID" -n Dementre-Drive-debug -D apk
-          mv apk/DementreDrive-debug.apk DementreDrive-test.apk
+          gh run download "$RUN_ID" -n Dementre-Drive-unsigned -D apk
+          bash ci/sign-update.sh apk/*-unsigned.apk DementreDrive-test.apk "$TAG"
+      - name: Publish signed update
+        run: |
+          set -eu
           gh release upload "$TAG" DementreDrive-test.apk --clobber
           gh release edit "$TAG" --draft=false --prerelease --latest=false

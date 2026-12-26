@@ -1,88 +1,120 @@
 package drive.dementre
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.*
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 
-@Suppress("DEPRECATION")
-private fun fetchUpdate(context: Context, tag: String): File {
-    require(compareRelease(tag, BuildConfig.VERSION_NAME) == 1)
-    val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-    val temp = File.createTempFile("update-", ".part", dir)
-    val url = URL("https://github.com/DementreX/Dementre-Drive-Moto/releases/download/" + tag + "/DementreDrive.apk")
-    val connection = url.openConnection() as HttpURLConnection
-    try {
-        connection.connectTimeout = 10000
-        connection.readTimeout = 20000
-        check(connection.responseCode == 200)
-        connection.inputStream.use { input ->
-            temp.outputStream().use { output ->
-                val buffer = ByteArray(32768)
-                var total = 0L
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    check(total <= 150L * 1024 * 1024)
-                    output.write(buffer, 0, count)
-                }
-            }
-        }
-        val pm = context.packageManager
-        val archive = checkNotNull(pm.getPackageArchiveInfo(temp.path, PackageManager.GET_SIGNATURES))
-        val current = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
-        check(archive.packageName == current.packageName && archive.versionCode > current.versionCode)
-        check(archive.versionName == tag.removePrefix("v"))
-        val signers = current.signatures.orEmpty().toSet()
-        check(signers.isNotEmpty() && signers == archive.signatures.orEmpty().toSet())
-        return File(dir, "DementreDrive-" + tag + ".apk").also { check(temp.renameTo(it)) }
-    } finally {
-        connection.disconnect()
-        temp.delete()
+private data class UpdateState(val enabled: Boolean, val ready: ReleaseApk?, val status: String)
+@Composable
+private fun updateState(context: Context): UpdateState {
+    fun read() = UpdateState(Updates.enabled(context), Updates.ready(context),
+        Updates.prefs(context).getString("status", "Проверка ещё не выполнялась").orEmpty())
+    var state by remember { mutableStateOf(read()) }
+    DisposableEffect(context) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> state = read() }
+        Updates.prefs(context).registerOnSharedPreferenceChangeListener(listener)
+        state = read()
+        onDispose { Updates.prefs(context).unregisterOnSharedPreferenceChangeListener(listener) }
     }
+    return state
 }
 
 @Composable
-internal fun InstallUpdate(tag: String) {
+internal fun UpdateButton() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var busy by remember(tag) { mutableStateOf(false) }
-    var message by remember(tag) { mutableStateOf("") }
-    OutlinedButton(enabled = !busy, onClick = {
-        busy = true
-        scope.launch {
-            try {
-                if (!context.packageManager.canRequestPackageInstalls()) {
-                    context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + context.packageName)))
-                    message = "После выдачи разрешения нажмите кнопку ещё раз"
-                } else {
-                    val apk = withContext(Dispatchers.IO) { fetchUpdate(context, tag) }
-                    val uri = FileProvider.getUriForFile(context, context.packageName + ".updates", apk)
-                    context.startActivity(Intent(Intent.ACTION_VIEW)
-                        .setDataAndType(uri, "application/vnd.android.package-archive")
+    val ready = updateState(context).ready
+    OutlinedButton(onClick = { context.startActivity(Intent(context, UpdatesActivity::class.java)) }) {
+        Text(ready?.let { "Установить ${it.tag}" } ?: "Обновления с GitHub")
+    }
+}
+
+class UpdatesActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { MaterialTheme(colorScheme = darkColorScheme()) {
+            Surface(Modifier.fillMaxSize()) { UpdateScreen() }
+        } }
+    }
+
+    @Composable
+    private fun UpdateScreen() {
+        val state = updateState(this)
+        val scope = rememberCoroutineScope()
+        var message by remember { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+        fun install() {
+            val release = Updates.ready(this) ?: return
+            busy = true
+            scope.launch {
+                try {
+                    val apk = File(updateDir(this@UpdatesActivity), release.fileName)
+                    withContext(Dispatchers.IO) { verifyUpdate(this@UpdatesActivity, apk, release) }
+                    val uri = FileProvider.getUriForFile(this@UpdatesActivity, "$packageName.updates", apk)
+                    startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                    message = ""
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                message = "Не удалось получить, проверить или открыть APK"
-            } finally {
-                busy = false
+                } catch (e: CancellationException) { throw e }
+                catch (e: InvalidUpdate) { message = e.message.orEmpty() }
+                catch (_: Exception) { message = "Не удалось открыть проверенный APK. Запустите проверку повторно." }
+                finally { busy = false }
             }
         }
-    }) { Text(if (busy) "Подготовка обновления…" else "Установить обновление") }
-    if (message.isNotEmpty()) Text(message)
+        val allowInstall = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            if (packageManager.canRequestPackageInstalls()) install()
+            else message = "Для установки требуется разрешение Android"
+        }
+        var notifyAllowed by remember { mutableStateOf(Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) }
+        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notifyAllowed = it }
+        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Обновления с GitHub", style = MaterialTheme.typography.headlineSmall)
+            Text("Установлена версия " + BuildConfig.VERSION_NAME)
+            Text(if (AppVersion.parse(BuildConfig.VERSION_NAME)?.rc != null) "Канал: тестовые и стабильные релизы"
+                else "Канал: стабильные релизы")
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Автообновления", Modifier.weight(1f))
+                Switch(checked = state.enabled, onCheckedChange = { Updates.setEnabled(this@UpdatesActivity, it) })
+            }
+            Text("При запуске и примерно раз в 12 часов приложение проверяет релизы и загружает новый APK при наличии интернета. Установку подтверждаете вы.")
+            Text(state.status)
+            state.ready?.let { release ->
+                Button(enabled = !busy, onClick = {
+                    message = ""
+                    if (packageManager.canRequestPackageInstalls()) install()
+                    else try {
+                        allowInstall.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        message = "Разрешите установку из этого источника в настройках Android"
+                    }
+                }) { Text("Установить ${release.tag}") }
+            }
+            OutlinedButton(onClick = { message = ""; Updates.enqueue(this@UpdatesActivity, manual = true) }) { Text("Проверить сейчас") }
+            if (Build.VERSION.SDK_INT >= 33 && !notifyAllowed) {
+                OutlinedButton(onClick = { permission.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Разрешить уведомления") }
+            }
+            if (message.isNotEmpty()) Text(message)
+            TextButton(onClick = { finish() }) { Text("Вернуться к панели") }
+        }
+    }
 }

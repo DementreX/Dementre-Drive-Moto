@@ -45,6 +45,7 @@ class Dashboard : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Updates.schedule(this)
         val prefs = getSharedPreferences("dashboard", Context.MODE_PRIVATE)
         val connectivity = getSystemService(ConnectivityManager::class.java)
         val usb = getSystemService(UsbManager::class.java)
@@ -61,12 +62,6 @@ class Dashboard : ComponentActivity() {
                     }
                     devices = usb?.deviceList?.values?.sortedBy { it.deviceId }.orEmpty()
                     delay(2000)
-                }
-            }
-            var update by remember { mutableStateOf(ReleaseInfo("Проверка обновлений…")) }
-            LaunchedEffect(Unit) {
-                update = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    checkRelease()
                 }
             }
             MaterialTheme(colorScheme = darkColorScheme()) {
@@ -118,8 +113,7 @@ class Dashboard : ComponentActivity() {
                                 key(device.deviceId) { UsbPanel(usb, device) }
                             }
                         }
-                        Text(update.message)
-                        update.tag?.let { InstallUpdate(it) }
+                        UpdateButton()
                         OutlinedButton(onClick = {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/DementreX/Dementre-Drive-Moto/releases"))
                             try { startActivity(intent) } catch (_: android.content.ActivityNotFoundException) {

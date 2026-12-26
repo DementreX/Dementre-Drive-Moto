@@ -17,11 +17,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle testDebugUnitTest lintDebug assembleDebug
+      - run: gradle testDebugUnitTest lintDebug assembleDebug assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: Dementre-Drive-debug
           path: build/outputs/apk/debug/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dementre-Drive-unsigned
+          path: build/outputs/apk/release/*-unsigned.apk
   receiver-test:
     strategy:
       fail-fast: false
@@ -39,7 +43,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Build app and instrumentation APKs
-        run: gradle assembleDebug assembleDebugAndroidTest
+        run: bash ci/build-upgrade-fixture.sh
       - name: Fetch receiver for integration tests
         run: |
           curl --fail --location --retry 3 --output "$RUNNER_TEMP/receiver.apk" https://github.com/andreknieriem/open-headunit/releases/download/v.4.2.2/com.andrerinas.headunitrevived_4.2.2.apk
@@ -61,3 +65,4 @@ jobs:
             adb shell input keyevent KEYCODE_HOME
             bash ci/check-dashboard.sh "Подключить Android Auto"
             gradle connectedDebugAndroidTest || { cat build/outputs/androidTest-results/connected/debug/*/TEST-*.xml; exit 1; }
+            bash ci/check-android-upgrade.sh

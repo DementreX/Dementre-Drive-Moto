@@ -1,57 +1,92 @@
 package drive.dementre
 
+import org.json.JSONArray
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import org.json.JSONObject
 
-internal fun compareRelease(tag: String, installed: String): Int? {
-    fun parts(value: String): List<Int>? {
-        val fields = value.removePrefix("v").split('.')
-        if (fields.size != 3) return null
-        return fields.map { field ->
-            if (field.isEmpty() || field.any { it !in '0'..'9' }) return null
-            field.toIntOrNull() ?: return null
+internal const val GITHUB_REPO = "DementreX/Dementre-Drive-Moto"
+internal const val MAX_APK_BYTES = 150L * 1024 * 1024
+
+private val versionPattern = Regex("""v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.([1-9]\d*))?""")
+internal data class AppVersion(val major: Int, val minor: Int, val patch: Int, val rc: Int?) : Comparable<AppVersion> {
+    override fun compareTo(other: AppVersion): Int {
+        val base = compareValuesBy(this, other, AppVersion::major, AppVersion::minor, AppVersion::patch)
+        if (base != 0) return base
+        return when {
+            rc == null -> if (other.rc == null) 0 else 1
+            other.rc == null -> -1
+            else -> rc.compareTo(other.rc)
         }
     }
-    val remote = parts(tag) ?: return null
-    val local = parts(installed) ?: return null
-    return remote.zip(local).map { (a, b) -> a.compareTo(b) }.firstOrNull { it != 0 } ?: 0
+
+    companion object {
+        fun parse(text: String): AppVersion? {
+            val match = versionPattern.matchEntire(text) ?: return null
+            val parts = match.groupValues.drop(1).filter { it.isNotEmpty() }.map { it.toIntOrNull() ?: return null }
+            return AppVersion(parts[0], parts[1], parts[2], parts.getOrNull(3))
+        }
+    }
 }
 
-internal data class ReleaseInfo(val message: String, val tag: String? = null)
+internal fun compareRelease(tag: String, installed: String): Int? =
+    AppVersion.parse(installed)?.let { local -> AppVersion.parse(tag)?.compareTo(local) }
 
-internal fun checkRelease(): ReleaseInfo {
-    val endpoint = "https://api.github.com/repos/DementreX/Dementre-Drive-Moto/releases/latest"
-    val connection = URL(endpoint).openConnection() as HttpURLConnection
-    return try {
-        connection.connectTimeout = 5000
-        connection.readTimeout = 5000
-        connection.setRequestProperty("Accept", "application/vnd.github+json")
-        when (connection.responseCode) {
-            404 -> ReleaseInfo("Опубликованный релиз недоступен")
-            200 -> {
-                val json = connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
-                val tag = json.getString("tag_name")
-                val comparison = compareRelease(tag, BuildConfig.VERSION_NAME)
-                when {
-                    comparison == null -> ReleaseInfo("Последний релиз: " + tag)
-                    comparison > 0 -> {
-                        val assets = json.optJSONArray("assets")
-                        val hasApk = assets != null && (0 until assets.length()).any {
-                            assets.optJSONObject(it)?.optString("name") == "DementreDrive.apk"
-                        }
-                        ReleaseInfo("Доступно обновление " + tag, tag.takeIf { hasApk })
-                    }
-                    else -> ReleaseInfo("Установлена актуальная версия")
-                }
+internal data class ReleaseApk(val tag: String, val size: Long, val sha256: String) {
+    val name: String get() = if (tag.contains("-rc.")) "DementreDrive-test.apk" else "DementreDrive.apk"
+    val fileName get() = "$tag-$sha256.apk"
+}
+
+internal fun eligibleVersion(tag: String, prerelease: Boolean, current: AppVersion): AppVersion? {
+    if (!tag.startsWith("v")) return null
+    val remote = AppVersion.parse(tag) ?: return null
+    if (prerelease != (remote.rc != null) || (current.rc == null && prerelease)) return null
+    return remote.takeIf { it > current }
+}
+
+internal fun releaseAssets(page: JSONArray, current: AppVersion): List<Pair<AppVersion, ReleaseApk>> = buildList {
+    for (index in 0 until page.length()) {
+        val release = page.getJSONObject(index)
+        if (release.getBoolean("draft")) continue
+        val tag = release.getString("tag_name")
+        val version = eligibleVersion(tag, release.getBoolean("prerelease"), current) ?: continue
+        val assets = release.getJSONArray("assets")
+        val name = if (version.rc == null) "DementreDrive.apk" else "DementreDrive-test.apk"
+        for (i in 0 until assets.length()) {
+            val asset = assets.getJSONObject(i)
+            if (asset.optString("name") != name || asset.optString("state") != "uploaded") continue
+            val size = asset.getLong("size")
+            val digest = asset.optString("digest")
+            if (size !in 1..MAX_APK_BYTES || !digest.matches(Regex("sha256:[0-9a-f]{64}"))) {
+                throw IOException("GitHub не предоставил размер или контрольную сумму APK")
             }
-            else -> ReleaseInfo("Не удалось проверить обновления")
+            add(version to ReleaseApk(tag, size, digest.removePrefix("sha256:")))
         }
-    } catch (_: java.io.IOException) {
-        ReleaseInfo("Нет связи с GitHub")
-    } catch (_: org.json.JSONException) {
-        ReleaseInfo("Не удалось прочитать данные релиза")
-    } finally {
-        connection.disconnect()
     }
+}
+
+internal fun githubConnection(url: String): HttpURLConnection =
+    (URL(url).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 10000
+        readTimeout = 20000
+        setRequestProperty("User-Agent", "DementreDrive/" + BuildConfig.VERSION_NAME)
+    }
+
+internal fun latestUpdate(): ReleaseApk? {
+    val current = requireNotNull(AppVersion.parse(BuildConfig.VERSION_NAME))
+    var best: Pair<AppVersion, ReleaseApk>? = null
+    var number = 1
+    do {
+        val connection = githubConnection("https://api.github.com/repos/$GITHUB_REPO/releases?per_page=100&page=$number")
+        val more = try {
+            connection.setRequestProperty("Accept", "application/vnd.github+json")
+            if (connection.responseCode != 200) throw IOException("GitHub вернул HTTP ${connection.responseCode}")
+            val page = connection.inputStream.bufferedReader().use { JSONArray(it.readText()) }
+            val candidate = releaseAssets(page, current).maxByOrNull { it.first }
+            if (candidate != null && (best == null || candidate.first > best.first)) best = candidate
+            connection.getHeaderField("Link")?.contains("rel=\"next\"") == true
+        } finally { connection.disconnect() }
+        number++
+    } while (more)
+    return best?.second
 }
