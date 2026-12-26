@@ -53,23 +53,55 @@ internal fun raiseProjection(context: Context) {
 
 internal enum class ReceiverSession { Unknown, Idle, Wired, Wifi }
 
-internal suspend fun querySession(context: Context): ReceiverSession {
+private suspend fun receiverReply(context: Context, intent: Intent): JSONObject? {
     return withTimeoutOrNull(3500) {
         suspendCancellableCoroutine { continuation ->
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
                     if (!continuation.isActive) return
-                    val json = resultData?.let { runCatching { JSONObject(it) }.getOrNull() }
-                    val state = when (json?.opt("connected")) {
-                        true -> if (json.optBoolean("wireless")) ReceiverSession.Wifi else ReceiverSession.Wired
-                        false -> ReceiverSession.Idle
-                        else -> ReceiverSession.Unknown
-                    }
-                    continuation.resume(state)
+                    val reply = resultData?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    continuation.resume(reply)
                 }
             }
-            context.sendOrderedBroadcast(commandIntent("QUERY_STATE"), null, receiver, null,
-                Activity.RESULT_CANCELED, null, null)
+            context.sendOrderedBroadcast(intent, null, receiver, null, Activity.RESULT_CANCELED, null, null)
         }
-    } ?: ReceiverSession.Unknown
+    }
+}
+
+internal suspend fun querySession(context: Context): ReceiverSession {
+    val reply = receiverReply(context, commandIntent("QUERY_STATE"))
+    return when (reply?.opt("connected")) {
+        true -> if (reply.optBoolean("wireless")) ReceiverSession.Wifi else ReceiverSession.Wired
+        false -> ReceiverSession.Idle
+        else -> ReceiverSession.Unknown
+    }
+}
+
+internal enum class HeadsetPairing { Display, Phone }
+
+internal fun headsetSettings(pairing: HeadsetPairing): JSONObject {
+    val display = pairing == HeadsetPairing.Display
+    val values = JSONObject().put("enable-audio-sink", display).put("use-head-unit-microphone", display)
+    if (display) {
+        values.put("maps-audio-only", false)
+            .put("audio-routing", 1) // Open Headunit STREAMS mode
+            .put("separate-audio-streams", false)
+            .put("media-audio-stream", android.media.AudioManager.STREAM_MUSIC)
+            .put("mic-input-source", 4) // Open Headunit Bluetooth SCO input
+    }
+    return JSONObject().put("format", "open-headunit-settings").put("version", 1).put("settings", values)
+}
+
+internal enum class ProfileResult { Applied, ConfigurationDisabled, Unconfirmed }
+
+internal suspend fun applyHeadsetSettings(context: Context, pairing: HeadsetPairing): ProfileResult {
+    val backup = headsetSettings(pairing)
+    val intent = commandIntent("SET_SETTINGS").putExtra("json", backup.toString())
+    val reply = receiverReply(context, intent) ?: return ProfileResult.Unconfirmed
+    if (reply.optString("error").contains("external configuration is off", ignoreCase = true)) {
+        return ProfileResult.ConfigurationDisabled
+    }
+    return if (reply.optBoolean("ok") && reply.optInt("skipped", -1) == 0 &&
+        reply.optInt("imported", -1) == backup.getJSONObject("settings").length()) ProfileResult.Applied
+    else ProfileResult.Unconfirmed
 }

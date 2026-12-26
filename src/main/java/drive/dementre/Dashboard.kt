@@ -3,12 +3,11 @@ package drive.dementre
 import android.content.Context
 import android.content.Intent
 import android.hardware.usb.UsbManager
-import android.media.AudioDeviceInfo
+import drive.dementre.headset.HeadsetPanel
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -54,7 +53,6 @@ class Dashboard : ComponentActivity() {
             var motorcycle by remember { mutableStateOf(prefs.getBoolean("motorcycle", false)) }
             var wifi by remember { mutableStateOf(false) }
             var devices by remember { mutableStateOf(emptyList<android.hardware.usb.UsbDevice>()) }
-            var headset by remember { mutableStateOf(false) }
             LaunchedEffect(dashboardStarted) {
                 if (!dashboardStarted) return@LaunchedEffect
                 while (true) {
@@ -62,11 +60,6 @@ class Dashboard : ComponentActivity() {
                         connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
                     }
                     devices = usb?.deviceList?.values?.sortedBy { it.deviceId }.orEmpty()
-                    headset = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
-                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
-                    }
                     delay(2000)
                 }
             }
@@ -112,6 +105,7 @@ class Dashboard : ComponentActivity() {
                                 }, modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)) { Text(title) }
                             }
                         }
+                        HeadsetPanel(dashboardStarted, audio)
                         var diagnostics by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                         OutlinedButton(onClick = { diagnostics = !diagnostics }) {
                             Text(if (diagnostics) "Скрыть диагностику" else "Диагностика подключения")
@@ -123,7 +117,6 @@ class Dashboard : ComponentActivity() {
                             if (usb != null) devices.forEach { device ->
                                 key(device.deviceId) { UsbPanel(usb, device) }
                             }
-                            Text(if (headset) "Bluetooth-аудиоустройство доступно" else "Bluetooth-аудиоустройство не обнаружено")
                         }
                         Text(update.message)
                         update.tag?.let { InstallUpdate(it) }
