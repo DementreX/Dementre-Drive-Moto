@@ -2,7 +2,8 @@ package drive.dementre.headset
 
 import android.Manifest
 import android.content.Context
-import android.content.Intent
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -12,29 +13,31 @@ import androidx.test.uiautomator.*
 import drive.dementre.*
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.IOException
 
 @RunWith(AndroidJUnit4::class)
 class HeadsetIntegrationTest {
+    @get:Rule val panel = createAndroidComposeRule<Dashboard>()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context: Context = instrumentation.targetContext
 
     @Test fun panelWorksWithoutMicrophoneOrNearbyDevicePermission() {
-        context.startActivity(Intent(context, Dashboard::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         val device = UiDevice.getInstance(instrumentation)
-        fun find(text: String): UiObject {
-            val selector = UiSelector().text(text)
-            UiScrollable(UiSelector().scrollable(true)).scrollIntoView(selector)
-            return device.findObject(selector)
-        }
-        assertTrue(find("Bluetooth-гарнитуры").click())
-        assertTrue(find("Настройки Bluetooth").exists())
-        assertTrue(find("Голосовая связь").exists())
+        panel.onNodeWithText("Bluetooth-гарнитуры").performScrollTo().performClick()
+        panel.onNodeWithText("Голосовая связь").performScrollTo().assertIsDisplayed()
         assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.RECORD_AUDIO))
-        assertTrue(find("Настройки Bluetooth").click())
-        assertTrue(device.wait(Until.hasObject(By.pkg("com.android.settings").depth(0)), 10000))
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT))
+        }
+        val handler = device.executeShellCommand(
+            "cmd package resolve-activity --brief -a android.settings.BLUETOOTH_SETTINGS"
+        ).trim().lineSequence().last().substringBefore('/')
+        panel.onNodeWithText("Настройки Bluetooth").performScrollTo().performClick()
+        assertTrue("Expected Bluetooth settings package $handler; foreground: " + device.currentPackageName,
+            device.wait(Until.hasObject(By.pkg(handler)), 15000))
         device.pressBack()
     }
 

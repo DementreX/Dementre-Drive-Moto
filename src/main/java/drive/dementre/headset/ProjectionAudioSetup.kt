@@ -35,7 +35,7 @@ internal fun ProjectionAudioSetup() {
         onDismissRequest = { choose = false },
         title = { Text("Где сопряжена гарнитура?") },
         text = {
-            Text("Для экрана Open Headunit включит музыку и подсказки через мультимедийный выход Android и запросит Bluetooth-микрофон. Для телефона отключит эти аудиоканалы и захват микрофона на экране. Параметры применятся к следующему сеансу.")
+            Text("Для экрана Open Headunit включит музыку и подсказки через мультимедийный выход Android и запросит Bluetooth-микрофон. Для телефона отключит эти аудиоканалы и захват микрофона на экране. Для микрофона выдайте разрешения в самом Open Headunit. Параметры применятся к следующему сеансу.")
         },
         confirmButton = { TextButton(onClick = { apply(HeadsetPairing.Display) }) { Text("На экране") } },
         dismissButton = { TextButton(onClick = { apply(HeadsetPairing.Phone) }) { Text("На телефоне") } }

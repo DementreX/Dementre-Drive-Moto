@@ -60,4 +60,4 @@ jobs:
             adb shell am start -W -n com.andrerinas.headunitrevived/com.andrerinas.openheadunit.main.MainActivity
             adb shell input keyevent KEYCODE_HOME
             bash ci/check-dashboard.sh "Подключить Android Auto"
-            gradle connectedDebugAndroidTest
+            gradle connectedDebugAndroidTest || { cat build/outputs/androidTest-results/connected/debug/*/TEST-*.xml; exit 1; }
