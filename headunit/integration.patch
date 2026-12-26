@@ -10,9 +10,16 @@ index 6f90f77..e631346 100644
 
      private var startedActivityCount = 0
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt b/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
-index f2f8a31..41cadbd 100644
+index f2f8a31..5e9aa63 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
 +++ b/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
+@@ -1298,5 +1298,5 @@ class AapService : Service() {
+         if (seeded.isNotEmpty() && seeded != settings.bluetoothAddress) {
+             settings.bluetoothAddress = seeded
+-            AppLog.i("AapService: filled in this device's Bluetooth address ($seeded) so the " +
++            AppLog.i("AapService: filled in this device's Bluetooth address so the " +
+                 "Bluetooth service can be announced; phone calls need it")
+         }
 @@ -4625,4 +4625,14 @@ class AapService : Service() {
                  // observer in observeConnectionState() handles the rest — nothing to do here.
              }
@@ -46,7 +53,7 @@ index a5262e7..02fd150 100644
              displaySize = { metrics.widthPixels to metrics.heightPixels },
              densityDpi = { metrics.densityDpi },
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
-index d70d927..9f6a03d 100644
+index d70d927..a3fbc3a 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
 +++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
 @@ -75,5 +75,5 @@ class CarPlayWirelessManager(
@@ -56,6 +63,13 @@ index d70d927..9f6a03d 100644
 +    private val product = CarPlayNativeProduct("Dementre Drive", "DementreDrive1,1", "DementreX", BuildConfig.VERSION_NAME, "1.0")
      private val base64: (String) -> ByteArray = { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }
 
+@@ -235,5 +235,5 @@ class CarPlayWirelessManager(
+             airPlayPort = airPlay.start()
+             server = airPlay
+-            AppLog.i("CarPlayWireless: AirPlay listening on port $airPlayPort (wifi=${wifi.ipv4.hostAddress}, ssid='${wifi.ssid}', wpa=${wifi.passphrase != null}, ch=${wifi.channel}, id=$macText, realBtMac=$hasRealBtMac)")
++            AppLog.i("CarPlayWireless: AirPlay listening on port $airPlayPort (wifi=${wifi.ipv4.hostAddress}, ssid='${wifi.ssid}', wpa=${wifi.passphrase != null}, ch=${wifi.channel}, realBtMac=$hasRealBtMac)")
+
+             acquireMulticastLock()
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/decoder/audio/PcmOutput.kt b/app/src/main/java/com/andrerinas/openheadunit/decoder/audio/PcmOutput.kt
 index a18b327..215174e 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/decoder/audio/PcmOutput.kt
@@ -147,3 +161,21 @@ index 05e6185..a906d58 100644
 +        startActivity(Intent().setClassName(ctx, "drive.dementre.UpdatesActivity"))
      }
  }
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/utils/BluetoothHelper.kt b/app/src/main/java/com/andrerinas/openheadunit/utils/BluetoothHelper.kt
+index 704e716..0919f12 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/utils/BluetoothHelper.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/utils/BluetoothHelper.kt
+@@ -474,5 +474,5 @@ object BluetoothHelper {
+             val normalized = normalizeMacAddress(SystemProperties.get(key, ""))
+             if (normalized != null) {
+-                AppLog.i("BluetoothHelper: Resolved hardware BT MAC $normalized from property $key")
++                AppLog.i("BluetoothHelper: Resolved hardware BT MAC from property $key")
+                 return normalized
+             }
+@@ -554,5 +554,5 @@ object BluetoothHelper {
+         }
+         for ((label, value) in sources) {
+-            AppLog.i("BluetoothHelper:   ${label.padEnd(36)} = ${value ?: "null"}")
++            AppLog.i("BluetoothHelper:   ${label.padEnd(36)} = ${if (value.isNullOrBlank()) "missing" else "present"}")
+         }
+         AppLog.i("BluetoothHelper: == end Bluetooth address source dump ==")

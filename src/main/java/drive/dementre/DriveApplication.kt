@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Bundle
 import android.view.WindowManager
 import com.andrerinas.openheadunit.App
+import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeActivity
 import drive.dementre.headset.ProjectionRouteBinding
 import drive.receiver.ProjectionOutput
 
@@ -17,5 +18,15 @@ class DriveApplication : App() {
         super.onActivityCreated(activity, savedInstanceState)
         // Android ignores this on hidden windows. Never change the system timeout or acquire a wake lock.
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    override fun onActivityStarted(activity: Activity) {
+        super.onActivityStarted(activity)
+        if (activity is CarPlayNativeActivity) activity.showSpeed(true)
+    }
+
+    override fun onActivityStopped(activity: Activity) {
+        if (activity is CarPlayNativeActivity) activity.showSpeed(false)
+        super.onActivityStopped(activity)
     }
 }

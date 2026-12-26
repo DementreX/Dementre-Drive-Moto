@@ -1,13 +1,11 @@
 package drive.dementre
 
 import android.Manifest
-import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.os.Build
-import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -17,29 +15,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.andrerinas.openheadunit.App
 import com.andrerinas.openheadunit.aap.AapService
-import com.andrerinas.openheadunit.connection.carplaynative.CarPlayIdentityFile
-import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeSession.Phase
-import com.andrerinas.openheadunit.connection.carplaynative.usb.IphoneUsbPolicy
 import com.andrerinas.openheadunit.main.MainActivity
 import kotlinx.coroutines.*
 
-internal fun carPlayStatus(state: ProjectionState, plugged: Boolean): String = when (state.carPlay) {
-    Phase.Idle -> when {
-        state.listening -> "Приём по Wi-Fi включён"
-        plugged -> "Устройство Apple подключено по USB"
-        else -> "Ожидание iPhone"
-    }
-    Phase.AwaitReenumeration, Phase.AwaitSecondPermission -> "Разрешите iPhone повторный доступ к USB"
-    Phase.Opening, Phase.Pairing -> "Подтвердите доверие на iPhone"
-    Phase.Iap2, Phase.Authenticating -> "Проверка подключения CarPlay"
-    Phase.StartSent, Phase.NetworkUp, Phase.AirPlay -> "Ожидание первого кадра"
-    Phase.Streaming -> if (state.wireless) "CarPlay по Wi-Fi" else "CarPlay по USB"
-    is Phase.Ended -> "Сеанс завершён · ${state.carPlay.reason}"
-}
-
 @Composable
-internal fun ProjectionPanel(visible: Boolean, motorcycle: Boolean, devices: List<UsbDevice>) {
+internal fun ProjectionPanel(
+    visible: Boolean, motorcycle: Boolean, devices: List<UsbDevice>,
+    receiver: CarPlayReceiver = OpenHeadunitCarPlay
+) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("projection", Context.MODE_PRIVATE) }
     var carPlay by rememberSaveable { mutableStateOf(prefs.getBoolean("carPlay", true)) }
@@ -47,19 +32,24 @@ internal fun ProjectionPanel(visible: Boolean, motorcycle: Boolean, devices: Lis
     var byAddress by rememberSaveable { mutableStateOf(false) }
     var phone by rememberSaveable { mutableStateOf(prefs.getString("phone", "").orEmpty()) }
     var address by rememberSaveable { mutableStateOf(prefs.getString("address", "").orEmpty()) }
-    var state by remember { mutableStateOf(currentProjection(context)) }
-    var identity by remember { mutableStateOf<Boolean?>(null) }
+    val comm = remember(context) { App.provide(context).commManager }
+    var androidAuto by remember(comm) { mutableStateOf(comm.isConnected) }
+    var androidWifi by remember(comm) { mutableStateOf(comm.isWirelessSession) }
+    val currentDevices by rememberUpdatedState(devices)
+    var state by remember(receiver) { mutableStateOf(receiver.session(devices)) }
+    var setup by remember(receiver) { mutableStateOf<CarPlaySetup>(CarPlaySetup.Checking) }
     var notice by rememberSaveable { mutableStateOf("") }
-    val plugged = devices.any { IphoneUsbPolicy.isIphone(it.vendorId, it.productId, it.productName) }
+    var permissionChange by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, receiver) {
         if (!visible) return@LaunchedEffect
-        identity = withContext(Dispatchers.IO) {
-            try { CarPlayIdentityFile.isValid(context, { Base64.decode(it, Base64.DEFAULT) }) }
-            catch (_: Exception) { false }
-        }
+        setup = CarPlaySetup.Checking
+        setup = receiver.checkSetup(context)
         while (true) {
-            state = currentProjection(context)
+            state = receiver.session(currentDevices)
+            androidAuto = comm.isConnected
+            androidWifi = comm.isWirelessSession
             delay(1000)
         }
     }
@@ -77,7 +67,7 @@ internal fun ProjectionPanel(visible: Boolean, motorcycle: Boolean, devices: Lis
     fun open(intent: Intent) = runAction { context.startActivity(intent); "" }
 
     fun start() = runAction {
-        if (carPlay) connectCarPlay(context, wireless)
+        if (carPlay) receiver.connect(context, wireless)
         else {
             prepareAndroidAuto(context, wireless, byAddress)
             prefs.edit().putString("address", address.trim()).putString("phone", phone.trim()).apply()
@@ -90,16 +80,26 @@ internal fun ProjectionPanel(visible: Boolean, motorcycle: Boolean, devices: Lis
         }
     }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        val missing = wireless && wirelessPermissions(Build.VERSION.SDK_INT).any {
+        permissionChange++
+        val required = when {
+            carPlay -> receiver.permissions(wireless)
+            wireless -> wirelessPermissions(Build.VERSION.SDK_INT)
+            else -> emptyList()
+        }
+        val missing = required.any {
             context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing) notice = "Для Wi-Fi разрешите доступ к ближайшим устройствам. До Android 13 также нужна геолокация."
-        else start()
+        else if (carPlay && wireless) scope.launch {
+            receiver.receiverAddress?.refresh(context)
+            if (carPlay && wireless) start()
+        } else start()
     }
     fun requestAndStart() {
         val needed = buildList {
-            if (wireless) addAll(wirelessPermissions(Build.VERSION.SDK_INT))
-            if (!carPlay) {
+            if (carPlay) addAll(receiver.permissions(wireless))
+            else {
+                if (wireless) addAll(wirelessPermissions(Build.VERSION.SDK_INT))
                 add(Manifest.permission.RECORD_AUDIO)
                 if (Build.VERSION.SDK_INT >= 31 && !wireless) add(Manifest.permission.BLUETOOTH_CONNECT)
             }
@@ -110,8 +110,8 @@ internal fun ProjectionPanel(visible: Boolean, motorcycle: Boolean, devices: Lis
     }
 
     val mainButton = Modifier.fillMaxWidth().heightIn(min = if (motorcycle) 76.dp else 56.dp)
-    val occupied = state.live || state.androidAuto || state.listening
-    val showCarPlay = state.live || (carPlay && !state.androidAuto) || state.listening
+    val occupied = state.live || androidAuto || state.listening
+    val showCarPlay = state.live || (carPlay && !androidAuto) || state.listening
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -124,8 +124,8 @@ internal fun ProjectionPanel(visible: Boolean, motorcycle: Boolean, devices: Lis
                         }, label = { Text(label) })
                 }
             }
-            Text(if (showCarPlay) carPlayStatus(state, plugged)
-                else if (state.androidAuto) "Android Auto · " + if (state.androidWifi) "Wi-Fi" else "USB"
+            Text(if (showCarPlay) state.status(setup)
+                else if (androidAuto) "Android Auto · " + if (androidWifi) "Wi-Fi" else "USB"
                 else "Ожидание Android", style = MaterialTheme.typography.titleLarge)
             if (!occupied) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -139,12 +139,15 @@ internal fun ProjectionPanel(visible: Boolean, motorcycle: Boolean, devices: Lis
                 }
             }
             if (showCarPlay) {
+                val blocked = setup as? CarPlaySetup.Blocked
                 when {
-                    state.live -> Button(onClick = { runAction { connectCarPlay(context, state.wireless) } }, modifier = mainButton) { Text("Показать CarPlay") }
-                    identity == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    identity != true -> {
-                        Text("Для подключения без адаптера нужна ваша Apple MFi Identity. Импортируйте её в разделе CarPlay встроенного приёмника.")
-                        Button(onClick = { open(receiverSettings(context, true)) }, modifier = mainButton) {
+                    state.live -> Button(onClick = { runAction { receiver.show(context); "" } }, modifier = mainButton) {
+                        Text("Показать CarPlay")
+                    }
+                    setup == CarPlaySetup.Checking -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    blocked != null && !state.listening -> {
+                        Text(blocked.explanation)
+                        Button(onClick = { open(receiver.settings(context)) }, modifier = mainButton) {
                             Text("Настроить CarPlay")
                         }
                     }
@@ -156,19 +159,20 @@ internal fun ProjectionPanel(visible: Boolean, motorcycle: Boolean, devices: Lis
                             Text(if (wireless) "Включить CarPlay по Wi-Fi" else "Подключить iPhone по USB")
                         }
                         if (state.listening) {
-                            OutlinedButton(onClick = {
-                                open(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
-                                    .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120))
-                            }) { Text("Сделать Android видимым") }
+                            receiver.discoveryRequest()?.let { request ->
+                                OutlinedButton(onClick = { open(request) }) { Text("Сделать Android видимым") }
+                            }
                         }
                     }
                 }
                 if (state.live || state.listening) {
-                    OutlinedButton(onClick = { runAction { sendReceiverCommand(context, AapService.ACTION_STOP_SERVICE); "" } }) {
+                    OutlinedButton(onClick = { runAction { receiver.stop(context); "" } }) {
                         Text("Остановить CarPlay")
                     }
+                } else if (wireless) {
+                    receiver.receiverAddress?.let { ReceiverBluetoothPanel(it, visible, permissionChange, ::open) }
                 }
-            } else if (state.androidAuto) {
+            } else if (androidAuto) {
                 Button(onClick = { runAction { sendReceiverCommand(context, AapService.ACTION_RAISE_PROJECTION); "" } },
                     modifier = mainButton) { Text("Показать проекцию") }
                 OutlinedButton(onClick = { open(receiverLink(context, "disconnect")) }) { Text("Отключить телефон") }
@@ -193,8 +197,8 @@ internal fun ProjectionPanel(visible: Boolean, motorcycle: Boolean, devices: Lis
                     modifier = mainButton) { Text("Подключить Android Auto") }
             }
             if (notice.isNotEmpty()) Text(notice)
-            if (!showCarPlay || identity == true) {
-                TextButton(onClick = { open(receiverSettings(context, showCarPlay)) }) { Text("Настройки приёмника") }
+            if (!showCarPlay || setup == CarPlaySetup.Ready) {
+                TextButton(onClick = { open(if (showCarPlay) receiver.settings(context) else receiverSettings(context, false)) }) { Text("Настройки приёмника") }
             }
             TextButton(onClick = { open(Intent(context, MainActivity::class.java)) }) {
                 Text("Встроенный Open Headunit")

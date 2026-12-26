@@ -30,22 +30,33 @@ class ProjectionIntegrationTest {
         val named = receiverLink(context, "connect", "device_name", name)
         assertEquals(name, named.data?.getQueryParameter("device_name"))
         for (intent in listOf(receiverLink(context, "connect"), named, receiverLink(context, "disconnect"),
-            receiverSettings(context, true), CarPlayNativeActivity.intent(context))) {
+            OpenHeadunitCarPlay.settings(context), CarPlayNativeActivity.intent(context))) {
             val info = pm.getActivityInfo(requireNotNull(intent.component), 0)
             assertEquals(context.packageName, info.packageName)
             assertFalse(info.exported)
         }
         assertFalse(pm.getServiceInfo(ComponentName(context, AapService::class.java), 0).exported)
-        assertFalse(currentProjection(context).live)
+        assertFalse(OpenHeadunitCarPlay.session(emptyList()).live)
     }
 
     @Test fun displayStaysOnDuringSetupAndNoIdentityCannotStartCarPlay() {
         val keepOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         panel.runOnIdle { assertTrue(panel.activity.window.attributes.flags and keepOn != 0) }
+        panel.onNodeWithText("Скорость GPS").performScrollTo().assertIsDisplayed()
         panel.onNodeWithText("CarPlay").performScrollTo().performClick()
         panel.onNodeWithText("Настроить CarPlay").performScrollTo().assertIsDisplayed()
-        assertTrue(connectCarPlay(context, false).contains("MFi"))
-        assertTrue(connectCarPlay(context, true).contains("MFi"))
+        panel.onNodeWithText("Wi-Fi").performScrollTo().performClick()
+        panel.onNodeWithText("Bluetooth этого Android").performScrollTo().assertIsDisplayed()
+        panel.onNodeWithText("Для CarPlay нужна Apple MFi Identity").performScrollTo().assertIsDisplayed()
+        panel.onNodeWithText("Ожидание iPhone").assertDoesNotExist()
+        panel.onNodeWithText("Включить CarPlay по Wi-Fi").assertDoesNotExist()
+        panel.onNodeWithText("Сделать Android видимым").assertDoesNotExist()
+        panel.onNodeWithText("USB").performScrollTo().performClick()
+        panel.onNodeWithText("Bluetooth этого Android").assertDoesNotExist()
+        panel.onNodeWithText("Подключить iPhone по USB").assertDoesNotExist()
+        assertNull(OpenHeadunitCarPlay.discoveryRequest())
+        assertTrue(OpenHeadunitCarPlay.connect(context, false).contains("MFi"))
+        assertTrue(OpenHeadunitCarPlay.connect(context, true).contains("MFi"))
         panel.onNodeWithText("Android Auto").performScrollTo().performClick()
         panel.onNodeWithText("Подключить Android Auto").performScrollTo().assertIsDisplayed()
         panel.onNodeWithText("CarPlay").performScrollTo().performClick()
@@ -53,7 +64,7 @@ class ProjectionIntegrationTest {
 
     @Test fun embeddedCarPlaySettingsKeepTheScreenOn() {
         val keepOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-        ActivityScenario.launch<SettingsActivity>(receiverSettings(context, true)).use { screen ->
+        ActivityScenario.launch<SettingsActivity>(OpenHeadunitCarPlay.settings(context)).use { screen ->
             screen.onActivity { assertTrue(it.window.attributes.flags and keepOn != 0) }
         }
     }

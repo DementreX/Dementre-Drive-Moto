@@ -1,0 +1,12 @@
+Hello Cinemo team,
+
+Can CORE Projection receive Apple Wireless CarPlay on an unmodified consumer Android phone or tablet running a single user-installed APK?
+
+Dementre Drive Moto uses Kotlin and Jetpack Compose. An iPhone should discover the Android device over Bluetooth and show native CarPlay with interactive maps over Wi-Fi. Audio should play through a Bluetooth helmet headset paired with Android. We need this to work without a dongle, a companion app on either phone, system privileges, or firmware changes.
+
+1. Can you demonstrate this exact setup on a retail Android device? Which models and Android versions are supported?
+2. Which Apple MFi approvals and authentication components are required? Can this product be licensed without a dedicated accessory, and who handles certification and provisioning?
+3. Can we distribute the receiver in one signed APK through GitHub Releases? The current app includes GNU AGPLv3 code. What licensing, source distribution and redistribution terms apply?
+4. If supported, how can we access an evaluation SDK, Android sample and integration guide? Please include supported ABIs, costs and any minimum volume.
+
+Thank you.

@@ -73,15 +73,10 @@ class Dashboard : ComponentActivity() {
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text("Dementre Drive", style = MaterialTheme.typography.headlineMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            listOf(true to "Мото", false to "Авто").forEach { (moto, label) ->
-                                FilterChip(selected = motorcycle == moto, onClick = {
-                                    motorcycle = moto
-                                    prefs.edit().putBoolean("motorcycle", moto).apply()
-                                }, label = { Text(label) })
-                            }
-                        }
+                        DriveHeader(dashboardStarted, motorcycle, setMode = { moto ->
+                            motorcycle = moto
+                            prefs.edit().putBoolean("motorcycle", moto).apply()
+                        }, open = ::openApp)
                         ProjectionPanel(dashboardStarted, motorcycle, devices)
                         HeadsetPanel(dashboardStarted, audio)
                         Text("На этом Android", style = MaterialTheme.typography.titleMedium)
