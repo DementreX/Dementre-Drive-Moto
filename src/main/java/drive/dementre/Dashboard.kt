@@ -21,6 +21,18 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 class Dashboard : ComponentActivity() {
+    private var dashboardStarted by mutableStateOf(false)
+
+    override fun onStart() {
+        super.onStart()
+        dashboardStarted = true
+    }
+
+    override fun onStop() {
+        dashboardStarted = false
+        super.onStop()
+    }
+
     private fun openApp(intent: Intent) {
         try {
             startActivity(intent)
@@ -40,7 +52,8 @@ class Dashboard : ComponentActivity() {
             var wifi by remember { mutableStateOf(false) }
             var devices by remember { mutableStateOf(emptyList<android.hardware.usb.UsbDevice>()) }
             var headset by remember { mutableStateOf(false) }
-            LaunchedEffect(Unit) {
+            LaunchedEffect(dashboardStarted) {
+                if (!dashboardStarted) return@LaunchedEffect
                 while (true) {
                     wifi = connectivity.allNetworks.any {
                         connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
@@ -70,6 +83,7 @@ class Dashboard : ComponentActivity() {
                         }, modifier = Modifier.heightIn(min = if (motorcycle) 72.dp else 48.dp)) {
                             Text(if (motorcycle) "Перейти в Car Mode" else "Перейти в Motorcycle Mode")
                         }
+                        ProjectionPanel(dashboardStarted, motorcycle)
                         Button(onClick = {
                             openApp(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=")))
                         }, modifier = Modifier.fillMaxWidth().heightIn(min = if (motorcycle) 84.dp else 48.dp)) {
@@ -80,14 +94,19 @@ class Dashboard : ComponentActivity() {
                         }, modifier = Modifier.fillMaxWidth().heightIn(min = if (motorcycle) 84.dp else 48.dp)) {
                             Text("Музыка")
                         }
-                        Text(if (wifi) "Wi-Fi подключён" else "Wi-Fi отключён")
-                        WifiPanel(connectivity)
-                        Text("Обнаружено USB-устройств: " + devices.size)
-                        if (usb != null) devices.forEach { device ->
-                            key(device.deviceId) { UsbPanel(usb, device) }
+                        var diagnostics by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                        OutlinedButton(onClick = { diagnostics = !diagnostics }) {
+                            Text(if (diagnostics) "Скрыть диагностику" else "Диагностика подключения")
                         }
-                        Text(if (headset) "Bluetooth-аудиоустройство доступно" else "Bluetooth-аудиоустройство не обнаружено")
-                        Text("Проекция CarPlay и Android Auto пока недоступна")
+                        if (diagnostics) {
+                            Text(if (wifi) "Wi-Fi подключён" else "Wi-Fi отключён")
+                            WifiPanel(connectivity)
+                            Text("Обнаружено USB-устройств: " + devices.size)
+                            if (usb != null) devices.forEach { device ->
+                                key(device.deviceId) { UsbPanel(usb, device) }
+                            }
+                            Text(if (headset) "Bluetooth-аудиоустройство доступно" else "Bluetooth-аудиоустройство не обнаружено")
+                        }
                         Text(update.message)
                         update.tag?.let { InstallUpdate(it) }
                         OutlinedButton(onClick = {

@@ -14,10 +14,7 @@ internal fun WifiPanel(connectivity: ConnectivityManager) {
     var target by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("") }
     var retry by remember { mutableStateOf(false) }
-    val octets = address.trim().split(".")
-    val valid = octets.size == 4 && octets.all { part ->
-        part.length in 1..3 && part.all { it in '0'..'9' } && part.toIntOrNull() in 0..255
-    }
+    val valid = validPhoneAddress(address)
     OutlinedTextField(value = address, onValueChange = { address = it }, singleLine = true,
         enabled = target == null, label = { Text("IPv4 телефона с тестовым сервером Android Auto") })
     Text("На телефоне должен быть запущен сервер головного устройства, порт 5277")
