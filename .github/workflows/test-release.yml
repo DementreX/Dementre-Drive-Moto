@@ -74,3 +74,5 @@ jobs:
           uploaded=$(gh api "repos/$GH_REPO/releases/$release_id" --jq '.assets[] | select(.name == "DementreDrive-test.apk") | .digest')
           test "$uploaded" = "sha256:$digest"
           gh release edit "$TAG" --draft=false --prerelease --latest=false
+      - name: Mirror verified candidate for clients without API access
+        run: bash ci/publish-rc-mirror.sh "$TAG" DementreDrive-test.apk

@@ -26,14 +26,18 @@ internal suspend fun verifyUpdate(context: Context, apk: File, release: ReleaseA
     if (compareRelease(release.tag, BuildConfig.VERSION_NAME) != 1) throw InvalidUpdate("Эта версия уже установлена или устарела")
     if (apk.length() != release.size) throw InvalidUpdate("Размер APK отличается от указанного GitHub")
     val digest = MessageDigest.getInstance("SHA-256")
-    apk.inputStream().buffered().use { input ->
-        val buffer = ByteArray(32768)
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val n = input.read(buffer)
-            if (n == -1) break
-            digest.update(buffer, 0, n)
+    try {
+        apk.inputStream().buffered().use { input ->
+            val buffer = ByteArray(32768)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val n = input.read(buffer)
+                if (n == -1) break
+                digest.update(buffer, 0, n)
+            }
         }
+    } catch (e: IOException) {
+        throw UpdateStorageError("Не удалось прочитать APK из памяти Android. Повторите проверку.", e)
     }
     if (digest.digest().joinToString("") { "%02x".format(it) } != release.sha256)
         throw InvalidUpdate("Контрольная сумма APK отличается от указанной GitHub")
@@ -53,7 +57,9 @@ internal suspend fun stageUpdate(
     release: ReleaseApk,
     download: suspend (File) -> Unit = { downloadUpdate(release, it) }
 ): File {
-    val dir = updateDir(context).apply { mkdirs() }
+    val dir = updateDir(context)
+    if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory)
+        throw UpdateStorageError("Не удалось создать папку для обновления. Проверьте память Android.")
     val ready = File(dir, release.fileName)
     if (ready.isFile) {
         try {
@@ -61,32 +67,16 @@ internal suspend fun stageUpdate(
             return ready
         } catch (_: InvalidUpdate) { ready.delete() }
     }
-    val tmp = File.createTempFile("download-", ".apk", dir)
+    // Kept across cancellations and network errors. Only the verified, renamed APK is offered for installation.
+    val tmp = File(dir, release.fileName + ".part")
+    if (tmp.length() > release.size && !tmp.delete()) throw UpdateStorageError("Не удалось очистить кеш обновления.")
     try {
-        download(tmp)
+        if (tmp.length() < release.size) download(tmp)
         verifyUpdate(context, tmp, release)
-        if (!tmp.renameTo(ready)) throw IOException("Не удалось сохранить обновление")
+        if (!tmp.renameTo(ready)) throw UpdateStorageError("Не удалось сохранить проверенный APK в памяти Android.")
         return ready
-    } finally { tmp.delete() }
-}
-
-private suspend fun downloadUpdate(release: ReleaseApk, tmp: File) {
-    val conn = githubConnection("https://github.com/$GITHUB_REPO/releases/download/${release.tag}/${release.name}")
-    try {
-        if (conn.responseCode != 200) throw IOException("Загрузка APK: HTTP ${conn.responseCode}")
-        conn.inputStream.use { input ->
-            tmp.outputStream().use { out ->
-                val buffer = ByteArray(32768)
-                var total = 0L
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val n = input.read(buffer)
-                    if (n == -1) break
-                    total += n
-                    if (total > release.size) throw InvalidUpdate("APK превышает ожидаемый размер")
-                    out.write(buffer, 0, n)
-                }
-            }
-        }
-    } finally { conn.disconnect() }
+    } catch (e: InvalidUpdate) {
+        tmp.delete()
+        throw e
+    }
 }

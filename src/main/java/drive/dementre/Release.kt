@@ -1,11 +1,14 @@
 package drive.dementre
 
 import org.json.JSONArray
+import org.json.JSONException
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
 internal const val GITHUB_REPO = "DementreX/Dementre-Drive-Moto"
+internal const val GITHUB_MIRROR = "https://raw.githubusercontent.com/$GITHUB_REPO/updates"
+internal const val RELEASES_URL = "https://github.com/$GITHUB_REPO/releases"
 internal const val MAX_APK_BYTES = 150L * 1024 * 1024
 
 private val versionPattern = Regex("""v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.([1-9]\d*))?""")
@@ -35,6 +38,8 @@ internal fun compareRelease(tag: String, installed: String): Int? =
 internal data class ReleaseApk(val tag: String, val size: Long, val sha256: String) {
     val name: String get() = if (tag.contains("-rc.")) "DementreDrive-test.apk" else "DementreDrive.apk"
     val fileName get() = "$tag-$sha256.apk"
+    val downloadUrl get() = "$RELEASES_URL/download/$tag/$name"
+    val mirrorUrl get() = "$GITHUB_MIRROR/$tag-$name"
 }
 
 internal fun eligibleVersion(tag: String, prerelease: Boolean, current: AppVersion): AppVersion? {
@@ -67,24 +72,45 @@ internal fun releaseAssets(page: JSONArray, current: AppVersion): List<Pair<AppV
 
 internal fun githubConnection(url: String): HttpURLConnection =
     (URL(url).openConnection() as HttpURLConnection).apply {
-        connectTimeout = 10000
-        readTimeout = 20000
+        connectTimeout = 15000
+        readTimeout = 45000
+        useCaches = false
         setRequestProperty("User-Agent", "DementreDrive/" + BuildConfig.VERSION_NAME)
     }
 
-internal fun latestUpdate(): ReleaseApk? {
-    val current = requireNotNull(AppVersion.parse(BuildConfig.VERSION_NAME))
+internal data class UpdateCheck(val release: ReleaseApk?, val mirror: Boolean)
+
+internal fun latestUpdate(
+    current: AppVersion = requireNotNull(AppVersion.parse(BuildConfig.VERSION_NAME)),
+    connect: (String) -> HttpURLConnection = ::githubConnection
+): UpdateCheck {
+    val failure = try {
+        return UpdateCheck(readReleases(current, false, connect), false)
+    } catch (e: IOException) { e }
+      catch (e: JSONException) { e }
+    if (current.rc == null) throw failure
+    // The mirror carries only the latest signed candidate. Never use its contents to
+    // overwrite a successful primary result or to move a stable installation onto RC.
+    return try {
+        UpdateCheck(readReleases(current, true, connect), true)
+    } catch (_: IOException) { throw failure }
+      catch (_: JSONException) { throw failure }
+}
+
+private fun readReleases(current: AppVersion, mirror: Boolean, connect: (String) -> HttpURLConnection): ReleaseApk? {
     var best: Pair<AppVersion, ReleaseApk>? = null
     var number = 1
     do {
-        val connection = githubConnection("https://api.github.com/repos/$GITHUB_REPO/releases?per_page=100&page=$number")
+        val url = if (mirror) "$GITHUB_MIRROR/releases.json"
+            else "https://api.github.com/repos/$GITHUB_REPO/releases?per_page=100&page=$number"
+        val connection = connect(url)
         val more = try {
-            connection.setRequestProperty("Accept", "application/vnd.github+json")
-            if (connection.responseCode != 200) throw IOException("GitHub вернул HTTP ${connection.responseCode}")
+            if (!mirror) connection.setRequestProperty("Accept", "application/vnd.github+json")
+            if (connection.responseCode != 200) throw UpdateHttpError(connection.responseCode)
             val page = connection.inputStream.bufferedReader().use { JSONArray(it.readText()) }
-            val candidate = releaseAssets(page, current).maxByOrNull { it.first }
+            val candidate = releaseAssets(page, current).filter { !mirror || it.first.rc != null }.maxByOrNull { it.first }
             if (candidate != null && (best == null || candidate.first > best.first)) best = candidate
-            connection.getHeaderField("Link")?.contains("rel=\"next\"") == true
+            !mirror && connection.getHeaderField("Link")?.contains("rel=\"next\"") == true
         } finally { connection.disconnect() }
         number++
     } while (more)

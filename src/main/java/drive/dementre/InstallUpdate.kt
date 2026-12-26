@@ -123,6 +123,13 @@ class UpdatesActivity : ComponentActivity() {
                 }) { Text("Установить ${release.tag}") }
             }
             OutlinedButton(onClick = { message = ""; Updates.enqueue(this@UpdatesActivity, manual = true) }) { Text("Проверить сейчас") }
+            OutlinedButton(onClick = {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES_URL)))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    message = "На устройстве нет браузера для открытия GitHub."
+                }
+            }) { Text("Открыть релизы в браузере") }
             if (Build.VERSION.SDK_INT >= 33 && !notifyAllowed) {
                 OutlinedButton(onClick = { permission.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Разрешить уведомления") }
             }

@@ -55,10 +55,12 @@ internal object Updates {
     }
 
     fun enqueue(context: Context, manual: Boolean) {
-        val request = OneTimeWorkRequestBuilder<UpdateWorker>().setConstraints(network)
+        // A user-initiated check must be able to report offline/DNS errors immediately.
+        val request = OneTimeWorkRequestBuilder<UpdateWorker>().apply { if (!manual) setConstraints(network) }
             .setInputData(workDataOf("manual" to manual)).build()
-        prefs(context).edit().putString("status", "Проверка запланирована, требуется интернет").apply()
-        WorkManager.getInstance(context).enqueueUniqueWork(if (manual) MANUAL else AUTOMATIC, ExistingWorkPolicy.KEEP, request)
+        prefs(context).edit().putString("status", if (manual) "Проверяем GitHub…" else "Проверка запланирована, требуется интернет").apply()
+        WorkManager.getInstance(context).enqueueUniqueWork(if (manual) MANUAL else AUTOMATIC,
+            if (manual) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request)
     }
 
     fun ready(context: Context): ReleaseApk? {
@@ -90,22 +92,37 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         lock.withLock {
             val ctx = applicationContext
-            if (!inputData.getBoolean("manual", false) && !Updates.enabled(ctx)) return@withLock Result.success()
+            val manual = inputData.getBoolean("manual", false)
+            if (!manual && !Updates.enabled(ctx)) return@withLock Result.success()
             val prefs = Updates.prefs(ctx)
+            var downloading = false
             try {
                 prefs.edit().putString("status", "Проверяем GitHub…").apply()
-                val release = latestUpdate()
+                val check = latestUpdate()
+                val release = check.release
                 if (release == null) {
+                    if (check.mirror) {
+                        prefs.edit().putString("status", "Основной список GitHub недоступен. В резервном списке нет новой тестовой версии.").apply()
+                        return@withLock Result.success()
+                    }
                     prefs.edit().remove("tag").remove("digest").remove("size")
                         .putLong("checked", System.currentTimeMillis()).putString("status", "Новых версий нет").apply()
                     ctx.getSystemService(NotificationManager::class.java).cancel(Updates.NOTIFICATION_ID)
                 } else {
                     val previous = Updates.ready(ctx)
+                    downloading = true
                     prefs.edit().putString("status", "Загружаем и проверяем ${release.tag}…").apply()
-                    val apk = stageUpdate(ctx, release)
+                    val apk = stageUpdate(ctx, release) { part ->
+                        downloadUpdate(release, part, check.mirror) { percent, mirror ->
+                            val source = if (mirror) "Резервная загрузка" else "Загрузка"
+                            val message = if (percent == 100) "Проверяем подпись и файл ${release.tag}…"
+                                else "$source ${release.tag} · $percent%"
+                            prefs.edit().putString("status", message).apply()
+                        }
+                    }
                     prefs.edit().putString("tag", release.tag).putString("digest", release.sha256).putLong("size", release.size)
                         .putLong("checked", System.currentTimeMillis()).putString("status", "APK проверен").apply()
-                    if (!inputData.getBoolean("manual", false)) {
+                    if (!manual) {
                         try { attemptAutoInstall(ctx, release, apk) }
                         catch (_: SecurityException) {
                             prefs.edit().putString("status", "Нужно подтверждение Android").apply()
@@ -124,8 +141,8 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 Result.success()
             } catch (e: CancellationException) { throw e }
             catch (e: IOException) {
-                prefs.edit().putString("status", "Не удалось связаться с GitHub или сохранить APK").apply()
-                if (runAttemptCount < 3) Result.retry() else Result.failure()
+                prefs.edit().putString("status", updateFailure(e, downloading)).apply()
+                if (!manual && e !is UpdateStorageError && runAttemptCount < 3) Result.retry() else Result.failure()
             } catch (e: InvalidUpdate) {
                 prefs.edit().putString("status", e.message).apply()
                 Result.failure()

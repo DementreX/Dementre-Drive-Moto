@@ -21,12 +21,66 @@ import java.security.MessageDigest
 import java.io.File
 import java.io.RandomAccessFile
 import java.io.InputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 
 @RunWith(AndroidJUnit4::class)
 class UpdateIntegrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val hash = "ab".repeat(32)
+
+    @Test fun limitedGitHubApiUsesOnlyVerifiedCandidateMetadata() {
+        val called = mutableListOf<String>()
+        val feed = """[{"tag_name":"v1.0.0-rc.9","draft":false,"prerelease":true,"assets":[
+            {"name":"DementreDrive-test.apk","state":"uploaded","size":24,"digest":"sha256:$hash"}]}]"""
+        fun connection(address: String): HttpURLConnection {
+            called.add(address)
+            return object : HttpURLConnection(URL(address)) {
+                override fun connect() {}
+                override fun disconnect() {}
+                override fun usingProxy() = false
+                override fun getResponseCode() = if (address.startsWith(GITHUB_MIRROR)) 200 else 429
+                override fun getInputStream() = feed.byteInputStream()
+            }
+        }
+        val result = latestUpdate(AppVersion.parse("1.0.0-rc.7")!!, ::connection)
+        assertTrue(result.mirror)
+        assertEquals(ReleaseApk("v1.0.0-rc.9", 24, hash), result.release)
+        assertEquals("$GITHUB_MIRROR/releases.json", called.last())
+        assertEquals(2, called.size)
+        assertNull(latestUpdate(AppVersion.parse("1.0.0-rc.9")!!, ::connection).release)
+        called.clear()
+        try {
+            latestUpdate(AppVersion.parse("1.0.0")!!, ::connection)
+            fail("Stable channel must not consult the RC mirror")
+        } catch (e: UpdateHttpError) { assertEquals(429, e.code) }
+        assertEquals(1, called.size)
+    }
+
+    @Test fun interruptedDownloadIsPrivateAndCorruptionDiscardsPartial() = runBlocking {
+        val release = ReleaseApk("v99.1.0", 8L, hash)
+        val part = File(updateDir(context), release.fileName + ".part")
+        val ready = File(updateDir(context), release.fileName)
+        try {
+            try {
+                stageUpdate(context, release) { it.writeText("abc"); throw IOException("offline") }
+                fail()
+            } catch (_: IOException) { }
+            assertEquals("abc", part.readText())
+            assertFalse(ready.exists())
+            try {
+                stageUpdate(context, release) {
+                    assertEquals("abc", it.readText())
+                    it.appendText("defgh")
+                }
+                fail("Invalid hash accepted")
+            } catch (_: InvalidUpdate) { }
+            assertFalse(part.exists())
+            assertFalse(ready.exists())
+        } finally { part.delete() }
+    }
 
     @Test fun feedUsesCorrectAssetAndChannel() {
         val page = JSONArray("""[
