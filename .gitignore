@@ -2,3 +2,6 @@
 build/
 local.properties
 *.jks
+*.p12
+*.keystore
+keystore-password.txt

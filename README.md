@@ -55,7 +55,7 @@ Debug APK находится в build/outputs/apk/debug. Для публикац
 
 **Совместимость подписи.** RC1 и RC2 опубликованы с разными одноразовыми ключами CI. Их обновлятор видел только стабильные версии. Первый переход с этих сборок на ветку с постоянной подписью требует ручной установки и, при несовпадении подписи, переустановки с потерей локальных настроек. С RC3 обе линии выпуска используют один постоянный ключ владельца; профили и настройки сохраняются при штатном обновлении.
 
-**Подготовка выпуска.** Измените `driveVersionName` и увеличьте `driveVersionCode` в gradle.properties. Имя версии должно точно совпадать с тегом без префикса v. Настройте постоянный ключ в окружении release или в Actions Secrets репозитория и храните резервную копию у владельца. RELEASE_KEYSTORE_BASE64 содержит закодированное в Base64 хранилище, остальные три секрета — его пароль, псевдоним и пароль ключа. Оба процесса выпуска проверяют подпись предыдущей публикации и увеличение versionCode. Если ключ не настроен, публикация завершается до отправки APK. [Настройки GitHub Actions Secrets](https://github.com/DementreX/Dementre-Drive-Moto/settings/secrets/actions)
+**Подготовка выпуска.** Измените `driveVersionName` и увеличьте `driveVersionCode` в gradle.properties. Имя версии должно точно совпадать с тегом без префикса v. Настройте постоянный ключ в окружении release или в Actions Secrets репозитория и храните резервную копию у владельца. RELEASE_KEYSTORE_BASE64 содержит закодированное в Base64 хранилище, остальные три секрета — его пароль, псевдоним и пароль ключа. Оба процесса выпуска проверяют подпись предыдущей публикации и увеличение versionCode. Сценарий автоматической подписи требует все четыре секрета. Для RC доступна также локальная подпись. [Настройки GitHub Actions Secrets](https://github.com/DementreX/Dementre-Drive-Moto/settings/secrets/actions)
 
 ## Приёмка на оборудовании
 
@@ -66,3 +66,17 @@ Debug APK находится в build/outputs/apk/debug. Для публикац
 На тестовом Android-устройстве установите официальный APK Open Headunit 4.2.2, один раз запустите приёмник и вернитесь на домашний экран. Отключите телефоны и выполните `gradle connectedDebugAndroidTest`. Тесты проверяют видимость пакета из Dementre Drive, обработку URI-команд системой Android и ответ реального приёмника на запрос состояния. Для проверки обновления подготовьте тестовый APK командой `bash ci/build-upgrade-fixture.sh`. CI на Android 11 и 15 проверяет целостность APK и установку более новой версии с сохранением данных. Для проверки экрана установки удалите приёмник на тестовом устройстве и откройте панель.
 
 Для аппаратной приёмки можно опубликовать предварительный выпуск: создайте черновик prerelease с тегом vX.Y.Z-rc.N и полным SHA проверяемого коммита, затем запустите Publish tested release candidate с тегом и ID успешного Android workflow. Процесс подписывает release APK из этого запуска CI постоянным ключом и публикует его как DementreDrive-test.apk. Стабильный тег публикует DementreDrive.apk после снятия отметки черновика владельцем.
+
+### Подпись RC вне GitHub
+
+Сертификат подписания Dementre Drive с RC3 имеет отпечаток SHA-256 `BF:21:ED:82:4D:CB:C9:F5:4F:BC:C6:D6:99:A6:3F:B4:E5:CB:6A:31:36:7F:B5:C7:96:6B:63:5E:AF:ED:46:63`. Обе схемы выпуска проверяют этот отпечаток и содержимое APK.
+
+Для локальной подписи скачайте артефакт `Dementre-Drive-unsigned` из успешного Android workflow ветки main. Подпишите извлечённый APK владельческим ключом, сохранив состав ZIP (схемы v2 и v3). Затем загрузите только подписанный APK как Git blob в целевой репозиторий. Пример для Bash, Android Build Tools и авторизованного GitHub CLI:
+
+```bash
+apksigner sign --ks /path/to/dementre-drive.p12 --ks-key-alias dementre-drive   --v1-signing-enabled false --v4-signing-enabled false   --out DementreDrive-test.apk DementreDrive-release-unsigned.apk
+apksigner verify --print-certs DementreDrive-test.apk
+base64 < DementreDrive-test.apk | jq -Rs '{encoding:"base64",content:.}' |   gh api repos/DementreX/Dementre-Drive-Moto/git/blobs --input - --jq .sha
+```
+
+В поле `signed_blob` процесса **Publish tested release candidate** укажите полученный SHA. Процесс загрузит подписанный APK, сравнит содержимое с указанным запуском CI, проверит подпись, код версии, тег и SHA-256 файла на GitHub, затем опубликует предварительный выпуск. Если используются Actions Secrets, оставьте поле пустым.

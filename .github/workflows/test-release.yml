@@ -8,6 +8,10 @@ on:
       tag:
         description: Existing draft candidate tag (vX.Y.Z-rc.N)
         required: true
+      signed_blob:
+        description: Optional Git blob SHA of the offline-signed APK in this repository
+        required: false
+        type: string
 permissions:
   actions: read
   contents: write
@@ -20,6 +24,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RUN_ID: ${{ inputs.run_id }}
       TAG: ${{ inputs.tag }}
+      SIGNED_BLOB: ${{ inputs.signed_blob }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -40,7 +45,18 @@ jobs:
           sha=$(jq -r '.head_sha' <<< "$run")
           draft=$(gh release view "$TAG" --json isDraft,isPrerelease,targetCommitish)
           jq -e --arg sha "$sha" '.isDraft and .isPrerelease and .targetCommitish == $sha' <<< "$draft"
+      - name: Download tested release build
+        run: gh run download "$RUN_ID" -n Dementre-Drive-unsigned -D apk
+      - name: Verify offline-signed APK
+        if: inputs.signed_blob != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SIGNED_BLOB" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GH_REPO/git/blobs/$SIGNED_BLOB" -H 'Accept: application/vnd.github.raw+json' > DementreDrive-test.apk
+          bash ci/verify-update.sh apk/*-unsigned.apk DementreDrive-test.apk "$TAG"
       - name: Sign tested release build
+        if: inputs.signed_blob == ''
         env:
           STORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
@@ -48,10 +64,13 @@ jobs:
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           set -eu
-          gh run download "$RUN_ID" -n Dementre-Drive-unsigned -D apk
           bash ci/sign-update.sh apk/*-unsigned.apk DementreDrive-test.apk "$TAG"
       - name: Publish signed update
         run: |
           set -eu
           gh release upload "$TAG" DementreDrive-test.apk --clobber
+          digest=$(sha256sum DementreDrive-test.apk | cut -d' ' -f1)
+          release_id=$(gh release view "$TAG" --json apiUrl --jq '.apiUrl | split("/")[-1]')
+          uploaded=$(gh api "repos/$GH_REPO/releases/$release_id" --jq '.assets[] | select(.name == "DementreDrive-test.apk") | .digest')
+          test "$uploaded" = "sha256:$digest"
           gh release edit "$TAG" --draft=false --prerelease --latest=false
