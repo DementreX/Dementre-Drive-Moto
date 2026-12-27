@@ -148,7 +148,7 @@ class CarPlayPhone(private val now: () -> Long = { android.os.SystemClock.elapse
         val eld = format.codec == AirPlayAudioRouting.Codec.AAC_ELD
         if (format.channels != 1 || (!eld && format.codec != AirPlayAudioRouting.Codec.LPCM)) return null
         val rate = format.sampleRate
-        val frames = stream.framesPerPacket.takeIf { it in 1..640 } ?: if (eld) 480 else minOf(rate / 50, 480)
+        val frames = stream.framesPerPacket.takeIf { it in 1..640 } ?: if (eld) EldCodec.DEFAULT_FRAMES else minOf(rate / 50, 480)
         if (eld && frames != 480 && frames != 512) return null
         if (!ringing) setCall(true)
         val owner = id

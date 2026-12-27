@@ -9,6 +9,8 @@ import java.nio.ByteBuffer
 /** Raw mono AAC-ELD for a single voice stream. Never feed an ELD packet to a PCM track. */
 class EldCodec(private val rate: Int, private val frames: Int, private val encode: Boolean) : Closeable {
     companion object {
+        const val DEFAULT_FRAMES = 512
+
         /** MPEG-4 AudioSpecificConfig, escaped object type 39, mono, no SBR or extensions. */
         fun config(rate: Int, frames: Int): ByteArray {
             val index = when (rate) {
@@ -34,8 +36,11 @@ class EldCodec(private val rate: Int, private val frames: Int, private val encod
         val mime = MediaFormat.MIMETYPE_AUDIO_AAC
         val format = MediaFormat.createAudioFormat(mime, rate, 1)
         format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectELD)
-        if (encode) format.setInteger(MediaFormat.KEY_BIT_RATE, rate * 2)
-        else format.setByteBuffer("csd-0", ByteBuffer.wrap(asc))
+        if (encode) {
+            // Both the C2 and OMX Android 11 encoders default to LC with KEY_AAC_PROFILE alone.
+            format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectELD)
+            format.setInteger(MediaFormat.KEY_BIT_RATE, rate * 2)
+        } else format.setByteBuffer("csd-0", ByteBuffer.wrap(asc))
         codec = if (encode) MediaCodec.createEncoderByType(mime) else MediaCodec.createDecoderByType(mime)
         try {
             codec.configure(format, null, null, if (encode) MediaCodec.CONFIGURE_FLAG_ENCODE else 0)

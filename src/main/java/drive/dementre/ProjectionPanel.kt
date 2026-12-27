@@ -41,7 +41,7 @@ internal fun ProjectionPanel(
     val route by CarPlayPhone.route.collectAsState()
     val call by CarPlayPhone.call.collectAsState()
     var receiving by remember(route) { mutableStateOf(false) }
-    var requested by remember(route, receiving, call) { mutableStateOf(false) }
+    var requested by remember(route, receiving, call) { mutableStateOf<Boolean?>(null) }
     var setup by remember(receiver) { mutableStateOf<CarPlaySetup>(CarPlaySetup.Checking) }
     var notice by rememberSaveable { mutableStateOf("") }
     var permissionChange by remember { mutableIntStateOf(0) }
@@ -157,10 +157,11 @@ internal fun ProjectionPanel(
                             if (!receiving) {
                                 OutlinedButton(onClick = {
                                     requested = route?.requestAudio() == true
-                                }, enabled = !requested, modifier = mainButton) {
+                                }, enabled = requested != true, modifier = mainButton) {
                                     Text("Вернуть звук в CarPlay")
                                 }
-                                if (requested) Text("Запрос отправлен. Если звук остался на iPhone, остановите CarPlay и подключитесь заново.")
+                                if (requested == true) Text("Запрос отправлен. Если звук остался на iPhone, остановите CarPlay и подключитесь заново.")
+                                if (requested == false) Text("Не удалось отправить запрос. Подождите несколько секунд и повторите.")
                             }
                         }
                     }

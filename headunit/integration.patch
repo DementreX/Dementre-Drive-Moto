@@ -372,7 +372,7 @@ index a70a5b1..4b52724 100644
              return SetupNegotiation.audioEntry(stream, data, control)
          }
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayStreams.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayStreams.kt
-index 430f957..5d24fe0 100644
+index 430f957..f1edeff 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayStreams.kt
 +++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayStreams.kt
 @@ -174,19 +174,42 @@ internal class AudioReceiver(
@@ -396,7 +396,7 @@ index 430f957..5d24fe0 100644
 +        resources.spawn("carplay-audio") {
 +            if (format.codec == AirPlayAudioRouting.Codec.AAC_ELD) {
 +                try {
-+                    drive.receiver.EldCodec(format.sampleRate, framesPerPacket.takeIf { it > 0 } ?: 480, false)
++                    drive.receiver.EldCodec(format.sampleRate, framesPerPacket.takeIf { it > 0 } ?: drive.receiver.EldCodec.DEFAULT_FRAMES, false)
 +                        .use { receive(data, voice, it) }
 +                } catch (_: Exception) {
 +                    AppLog.w("CarPlayNative: AAC-ELD voice stream unavailable")
