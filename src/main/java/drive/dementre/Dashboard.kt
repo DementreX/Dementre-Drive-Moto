@@ -40,6 +40,7 @@ class Dashboard : ComponentActivity() {
 
     private fun exitDrive() {
         if (isFinishing) return
+        (application as DriveApplication).cancelLockResume()
         // A service start may still be queued. Never start a new receiver just to close it.
         AapService.instance?.stopForUserExit() ?: stopService(Intent(this, AapService::class.java))
         finishAndRemoveTask()

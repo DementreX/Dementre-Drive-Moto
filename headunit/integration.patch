@@ -10,7 +10,7 @@ index 6f90f77..e631346 100644
 
      private var startedActivityCount = 0
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt b/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
-index f2f8a31..fe86a11 100644
+index f2f8a31..fbe8d3e 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
 +++ b/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
 @@ -261,4 +261,5 @@ class AapService : Service() {
@@ -57,21 +57,37 @@ index f2f8a31..fe86a11 100644
 +    @Volatile private var isDestroying = false
      internal val isStopping: Boolean get() = isDestroying
      private var hasEverConnected = false
-@@ -1298,5 +1299,5 @@ class AapService : Service() {
+@@ -967,4 +968,5 @@ class AapService : Service() {
+     private val wakeDetectReceiver = object : BroadcastReceiver() {
+         override fun onReceive(context: Context, intent: Intent) {
++            if (isDestroying || (application as? drive.receiver.ScreenLockOwner)?.receiverSuspended == true) return
+             val action = intent.action ?: return
+
+@@ -1298,5 +1300,5 @@ class AapService : Service() {
          if (seeded.isNotEmpty() && seeded != settings.bluetoothAddress) {
              settings.bluetoothAddress = seeded
 -            AppLog.i("AapService: filled in this device's Bluetooth address ($seeded) so the " +
 +            AppLog.i("AapService: filled in this device's Bluetooth address so the " +
                  "Bluetooth service can be announced; phone calls need it")
          }
-@@ -1356,5 +1357,5 @@ class AapService : Service() {
+@@ -1356,5 +1358,5 @@ class AapService : Service() {
              recordAudioGranted = PermissionChecker.checkSelfPermission(
                  this, Manifest.permission.RECORD_AUDIO) == PermissionChecker.PERMISSION_GRANTED,
 -            headUnitMicEnabled = settings.useHeadUnitMicrophone)
 +            headUnitMicEnabled = settings.useHeadUnitMicrophone || drive.receiver.CarPlayPhone.call.value?.active == true)
 
          // The mask can come back without the microphone type when the permission or the setting
-@@ -1565,5 +1566,10 @@ class AapService : Service() {
+@@ -1416,4 +1418,9 @@ class AapService : Service() {
+             return
+         }
++        if ((application as? drive.receiver.ScreenLockOwner)?.receiverSuspended == true) {
++            stopForegroundForShutdown()
++            stopSelf()
++            return
++        }
+         fillBluetoothAddressIfUnset()
+         // A force-stop or a crash runs no teardown, so a station stand-down can outlive the process
+@@ -1565,5 +1572,10 @@ class AapService : Service() {
 
      private fun watchCarModeSource(phase: kotlinx.coroutines.flow.Flow<*>) {
 -        serviceScope.launch { phase.collect { syncCarModeFromCarPlay() } }
@@ -83,7 +99,7 @@ index f2f8a31..fe86a11 100644
 +        }
      }
 
-@@ -2089,4 +2095,31 @@ class AapService : Service() {
+@@ -2089,4 +2101,31 @@ class AapService : Service() {
      }
 
 +    val carPlayMedia = drive.receiver.CarPlayMediaControls(
@@ -115,7 +131,7 @@ index f2f8a31..fe86a11 100644
 +
      private fun setupMediaSession() {
          val mbr = ComponentName(this, MediaButtonReceiver::class.java)
-@@ -2096,6 +2129,9 @@ class AapService : Service() {
+@@ -2096,6 +2135,9 @@ class AapService : Service() {
                      MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
              )
 -            setCallback(object : MediaSessionCompat.Callback() {
@@ -127,7 +143,7 @@ index f2f8a31..fe86a11 100644
 +                override fun otherButton(mediaButtonEvent: Intent?): Boolean {
                      val keyEvent = mediaButtonEvent?.let { IntentCompat.getParcelableExtra(it, Intent.EXTRA_KEY_EVENT, android.view.KeyEvent::class.java) }
 
-@@ -2140,35 +2176,5 @@ class AapService : Service() {
+@@ -2140,35 +2182,5 @@ class AapService : Service() {
                      }
 
 -                    return super.onMediaButtonEvent(mediaButtonEvent)
@@ -164,7 +180,7 @@ index f2f8a31..fe86a11 100644
 +                    return super.otherButton(mediaButtonEvent)
                  }
              })
-@@ -3881,19 +3887,68 @@ class AapService : Service() {
+@@ -3881,19 +3893,76 @@ class AapService : Service() {
 
      override fun onTaskRemoved(rootIntent: Intent?) {
 -        if (!com.andrerinas.openheadunit.main.ExitActionPolicy.shouldRestartOnTaskRemoved(isDestroying, destroyIsUserStop)) {
@@ -191,10 +207,18 @@ index f2f8a31..fe86a11 100644
 +    /** Swipe, dashboard Back and the existing notification Stop share a single teardown. */
 +    @androidx.annotation.MainThread
 +    fun stopForUserExit() {
++        (application as? drive.receiver.ScreenLockOwner)?.cancelLockResume()
++        stopReceiver(keepTask = false)
++    }
++
++    @androidx.annotation.MainThread
++    fun stopForScreenLock() = stopReceiver(keepTask = true)
++
++    private fun stopReceiver(keepTask: Boolean) {
 +        if (isDestroying) return
-+        AppLog.i("Stop action received. Broadcasting finish request to activities.")
++        AppLog.i("AapService: stopping receiver (keepTask=$keepTask)")
 +        destroyIsUserStop = true
-+        sendBroadcast(Intent("com.andrerinas.openheadunit.ACTION_FINISH_ACTIVITIES").apply {
++        if (!keepTask) sendBroadcast(Intent("com.andrerinas.openheadunit.ACTION_FINISH_ACTIVITIES").apply {
 +            setPackage(packageName)
 +        })
 +        stopForegroundForShutdown()
@@ -244,31 +268,39 @@ index f2f8a31..fe86a11 100644
 +
      @SuppressLint("WrongConstant")
      override fun onDestroy() {
-@@ -3920,5 +3975,5 @@ class AapService : Service() {
+@@ -3920,5 +3989,5 @@ class AapService : Service() {
          }
          if (carPlayNativeLazy.isInitialized()) carPlayNativeLazy.value?.stop("service ending")
 -        if (carPlayWirelessLazy.isInitialized()) carPlayWirelessLazy.value?.stopAll()
 +        carPlayWirelessManagerIfMade?.shutdown()
          ConnectionArbiter.actions = null
          // The hold outlives this instance; the next one arms from its own onCreate.
-@@ -3981,4 +4036,5 @@ class AapService : Service() {
+@@ -3981,4 +4050,5 @@ class AapService : Service() {
              AppLog.e("Error releasing MediaSession: ${e.message}")
          }
 +        carPlayMedia.reset()
          mediaSession = null
          // No owner means queued capture must decline; retained claims already reject after shutdown.
-@@ -4134,4 +4190,10 @@ class AapService : Service() {
+@@ -4028,5 +4098,5 @@ class AapService : Service() {
+         super.onDestroy()
+         instance = null
+-        if (killProcessOnDestroy) {
++        if (killProcessOnDestroy && (application as? drive.receiver.ScreenLockOwner)?.receiverSuspended != true) {
+             com.andrerinas.openheadunit.connection.bluetooth.xyauto.XyAutoMediaSession.beforeProcessExit()
+             AppLog.i("AapService: killProcessOnDestroy is true. Triggering System.exit(0).")
+@@ -4134,4 +4204,11 @@ class AapService : Service() {
          }
 
 +        // A queued launch or reconnect must not re-arm a receiver while its group is closing.
 +        if (isDestroying) {
++            if (intent?.action == ACTION_STOP_SERVICE) (application as? drive.receiver.ScreenLockOwner)?.cancelLockResume()
 +            stopForegroundForShutdown()
 +            return START_NOT_STICKY
 +        }
 +
          // An automation command may ask for the session without the screen; latch it before any
          // branch below can reach a raise.
-@@ -4142,48 +4204,5 @@ class AapService : Service() {
+@@ -4142,48 +4219,5 @@ class AapService : Service() {
          // Handle stop before re-posting the notification to avoid a flash
          if (intent?.action == ACTION_STOP_SERVICE) {
 -            AppLog.i("Stop action received. Broadcasting finish request to activities.")
@@ -318,7 +350,7 @@ index f2f8a31..fe86a11 100644
 +            stopForUserExit()
              return START_NOT_STICKY
          }
-@@ -4625,4 +4644,14 @@ class AapService : Service() {
+@@ -4625,4 +4659,14 @@ class AapService : Service() {
                  // observer in observeConnectionState() handles the rest — nothing to do here.
              }
 +            ACTION_DRIVE_CARPLAY_WIFI -> {
@@ -333,7 +365,7 @@ index f2f8a31..fe86a11 100644
 +            }
              ACTION_CHECK_USB             -> usbLauncherManager.checkOnRequest(
                  userRequested = intent?.getBooleanExtra(EXTRA_USER_REQUESTED, false) == true,
-@@ -5024,4 +5053,5 @@ class AapService : Service() {
+@@ -5024,4 +5068,5 @@ class AapService : Service() {
          const val ACTION_NATIVE_AA_PROMPT_DISMISSED = "com.andrerinas.openheadunit.ACTION_NATIVE_AA_PROMPT_DISMISSED"
          const val ACTION_NEARBY_CONNECT             = "com.andrerinas.openheadunit.ACTION_NEARBY_CONNECT"
 +        const val ACTION_DRIVE_CARPLAY_WIFI = "drive.dementre.CARPLAY_WIFI"
@@ -389,24 +421,58 @@ index 7defb7d..083e321 100644
          audioDecoder.decode(channel, buf, off, len, s)
      }
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt
-index 96f98f9..4e0019c 100644
+index 96f98f9..1c1e30a 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt
 +++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt
-@@ -53,5 +53,5 @@ class CarPlayNativeActivity : SurfaceActivity(), IProjectionView.Callbacks {
+@@ -42,4 +42,5 @@ class CarPlayNativeActivity : SurfaceActivity(), IProjectionView.Callbacks {
+         get() = AapService.instance?.carPlayWirelessManagerIfMade
+     private var usingWireless = false
++    private val sleeping get() = (application as? drive.receiver.ScreenLockOwner)?.receiverSuspended == true
+     private val touch = CarPlayNativeTouch()
+     private lateinit var container: FrameLayout
+@@ -53,5 +54,5 @@ class CarPlayNativeActivity : SurfaceActivity(), IProjectionView.Callbacks {
              val event = IntentCompat.getParcelableExtra(intent, KeyIntent.extraEvent, KeyEvent::class.java) ?: return
              if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) {
 -                dispatchCarPlayKey(event.keyCode, event.action == KeyEvent.ACTION_DOWN)
 +                dispatchCarPlayKey(event)
              }
          }
-@@ -310,5 +310,5 @@ class CarPlayNativeActivity : SurfaceActivity(), IProjectionView.Callbacks {
+@@ -96,4 +97,5 @@ class CarPlayNativeActivity : SurfaceActivity(), IProjectionView.Callbacks {
+         val live = if (usingWireless) wireless?.isLive == true else wired?.isLive == true
+         if (!live) {
++            if (sleeping) return
+             AppLog.i("CarPlayNativeActivity: no live native session, closing")
+             finish()
+@@ -113,8 +115,8 @@ class CarPlayNativeActivity : SurfaceActivity(), IProjectionView.Callbacks {
+         if (usingWireless && wireless != null) {
+             lifecycleScope.launch {
+-                wireless.phase.collect { if (CarPlayNativeScreenPolicy.finish(it, wireless.isLive)) finish() }
++                wireless.phase.collect { if (!sleeping && CarPlayNativeScreenPolicy.finish(it, wireless.isLive)) finish() }
+             }
+             lifecycleScope.launch {
+-                wireless.ends.collect { if (CarPlayNativeScreenPolicy.finishOnEnds(startEnds, it)) finish() }
++                wireless.ends.collect { if (!sleeping && CarPlayNativeScreenPolicy.finishOnEnds(startEnds, it)) finish() }
+             }
+             lifecycleScope.launch {
+@@ -131,8 +133,8 @@ class CarPlayNativeActivity : SurfaceActivity(), IProjectionView.Callbacks {
+         } else if (wired != null) {
+             lifecycleScope.launch {
+-                wired.phase.collect { if (CarPlayNativeScreenPolicy.finish(it, wired.isLive)) finish() }
++                wired.phase.collect { if (!sleeping && CarPlayNativeScreenPolicy.finish(it, wired.isLive)) finish() }
+             }
+             lifecycleScope.launch {
+-                wired.ends.collect { if (CarPlayNativeScreenPolicy.finishOnEnds(startEnds, it)) finish() }
++                wired.ends.collect { if (!sleeping && CarPlayNativeScreenPolicy.finishOnEnds(startEnds, it)) finish() }
+             }
+             lifecycleScope.launch {
+@@ -310,5 +312,5 @@ class CarPlayNativeActivity : SurfaceActivity(), IProjectionView.Callbacks {
      override fun dispatchKeyEvent(event: KeyEvent): Boolean {
          if ((event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) &&
 -            dispatchCarPlayKey(event.keyCode, event.action == KeyEvent.ACTION_DOWN)
 +            dispatchCarPlayKey(event)
          ) {
              return true
-@@ -317,5 +317,8 @@ class CarPlayNativeActivity : SurfaceActivity(), IProjectionView.Callbacks {
+@@ -317,5 +319,8 @@ class CarPlayNativeActivity : SurfaceActivity(), IProjectionView.Callbacks {
      }
 
 -    private fun dispatchCarPlayKey(keyCode: Int, isDown: Boolean): Boolean {
@@ -1067,6 +1133,18 @@ index a18b327..215174e 100644
 +        try { route?.close(); track.pause(); track.flush() } finally { equalizer?.release(); track.release() }
      }
  }
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/main/FloatingButtonManager.kt b/app/src/main/java/com/andrerinas/openheadunit/main/FloatingButtonManager.kt
+index d6ecc92..45d6742 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/main/FloatingButtonManager.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/main/FloatingButtonManager.kt
+@@ -37,5 +37,6 @@ object FloatingButtonManager {
+         val enabled = settings.enableFloatingButton
+         val permissionGranted = hasOverlayPermission(context)
+-        val shouldShow = enabled && permissionGranted && !isAppForeground
++        val shouldShow = enabled && permissionGranted && !isAppForeground &&
++            (context.applicationContext as? drive.receiver.ScreenLockOwner)?.receiverSuspended != true
+
+         if (shouldShow) {
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt b/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
 index 05e6185..a906d58 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt

@@ -61,5 +61,6 @@ jobs:
           script: |
             adb install build/outputs/apk/debug/DementreDrive-debug.apk
             bash ci/check-dashboard.sh "Настроить CarPlay"
+            bash ci/check-screen-lock.sh
             gradle :connectedDebugAndroidTest || { cat build/outputs/androidTest-results/connected/debug/*/TEST-*.xml; exit 1; }
             bash ci/check-android-upgrade.sh

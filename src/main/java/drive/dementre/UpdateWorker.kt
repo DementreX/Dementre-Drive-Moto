@@ -87,7 +87,10 @@ internal object Updates {
 }
 
 class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    companion object { private val lock = Mutex() }
+    companion object {
+        private val lock = Mutex()
+        internal val running get() = lock.isLocked
+    }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         lock.withLock {

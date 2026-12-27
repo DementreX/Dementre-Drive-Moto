@@ -70,6 +70,18 @@ class ReceiverExitTest {
         screen.onActivity { it.onBackPressedDispatcher.onBackPressed() }
     }
 
+    @Test fun sleepReleasesTheReceiverWithoutClosingTheTask() = checkExit { screen ->
+        screen.onActivity {
+            requireNotNull(AapService.instance).stopForScreenLock()
+        }
+        awaitService(false)
+        screen.onActivity {
+            assertFalse(it.isFinishing)
+            assertFalse(it.isDestroyed)
+            assertEquals(Lifecycle.State.RESUMED, it.lifecycle.currentState)
+        }
+    }
+
     @Test fun removingTheTaskStopsInsteadOfRestartingTheReceiver() = checkExit { screen ->
         screen.onActivity { activity ->
             val manager = activity.getSystemService(ActivityManager::class.java)
