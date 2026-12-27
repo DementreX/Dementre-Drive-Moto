@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** One instance per authenticated CarPlay control connection. No caller details leave CarPlay. */
-class CarPlayPhone : Closeable {
+class CarPlayPhone(private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() }) : Closeable {
     data class Call(val id: Long, val active: Boolean)
     class Playback(val playing: Boolean)
     interface Voice : Closeable {
@@ -27,11 +27,13 @@ class CarPlayPhone : Closeable {
     }
 
     fun interface VoiceFactory {
-        fun open(rate: Int, frames: Int, transmit: (ByteArray) -> Unit): Voice?
+        fun open(rate: Int, frames: Int, eld: Boolean, transmit: (ByteArray) -> Unit): Voice?
     }
 
     companion object {
         private val serial = AtomicLong()
+        private val current = MutableStateFlow<CarPlayPhone?>(null)
+        val route = current.asStateFlow()
         private val state = MutableStateFlow<Call?>(null)
         val call = state.asStateFlow()
         private val player = MutableStateFlow<Playback?>(null)
@@ -45,6 +47,32 @@ class CarPlayPhone : Closeable {
     private var ringing = false
     private var lastPlayback: Playback? = null
     @Volatile private var phoneHasAudio: Boolean? = null
+    @Volatile private var lastMedia = -1L
+    private var sendCommand: ((PlistValue.Dict) -> Boolean)? = null
+    private var lastRequest = -1L
+
+    @Synchronized fun attachAudioControl(send: (PlistValue.Dict) -> Boolean) {
+        if (closed) return
+        sendCommand = send
+        current.value = this
+    }
+
+    /** Only authenticated media packets count. A playback status alone can mean local iPhone audio. */
+    fun noteMedia() { lastMedia = now() }
+    fun receivingMedia(): Boolean {
+        val stamp = lastMedia
+        return stamp >= 0 && now() - stamp in 0..2500
+    }
+
+    /** Queue one audio-only request. Do not send play/pause, interrupt a call or target a stale phone. */
+    @Synchronized fun requestAudio(): Boolean {
+        if (closed || current.value !== this || call.value != null || receivingMedia()) return false
+        val time = now()
+        if (lastRequest >= 0 && time - lastRequest < 3000) return false
+        if (sendCommand?.invoke(audioCommand()) != true) return false
+        lastRequest = time
+        return true
+    }
 
     // iAP2 status fields as in LIVI iap2-csm and livi-helper-stack/events.rs.
     // Ignore caller identity, phone numbers, album artwork and incomplete updates.
@@ -86,6 +114,10 @@ class CarPlayPhone : Closeable {
     fun beforeHid(uid: Long, report: ByteArray): PlistValue.Dict? {
         if (uid != HidDevices.MEDIA_UID || phoneHasAudio != false ||
             report.singleOrNull()?.toInt() !in listOf(1, 3) || call.value != null) return null
+        return audioCommand()
+    }
+
+    private fun audioCommand(): PlistValue.Dict {
         val audio = PlistValue.dict("resourceID" to PlistValue.Integer(2), "transferType" to PlistValue.Integer(2))
         return PlistValue.dict("type" to PlistValue.Text("changeModes"),
             "params" to PlistValue.dict("resources" to PlistValue.Items(listOf(audio))))
@@ -110,17 +142,23 @@ class CarPlayPhone : Closeable {
         stream: SetupNegotiation.Stream.Audio, shared: ByteArray, send: (ByteArray, Int) -> Unit,
     ): Voice? {
         if (closed || stream.type != 100 || !stream.audioType.equals("telephony", true) ||
-            stream.peerPort !in 1..65535 || stream.formatBits !in listOf(4L, 16L, 64L)) return null
+            stream.peerPort !in 1..65535) return null
         val connection = stream.connectionId ?: return null
-        val rate = AirPlayAudioRouting.formatFor(stream.formatBits).sampleRate
-        val frames = stream.framesPerPacket.takeIf { it in 1..640 } ?: (rate / 50)
+        val format = AirPlayAudioRouting.formatFor(stream.formatBits)
+        val eld = format.codec == AirPlayAudioRouting.Codec.AAC_ELD
+        if (format.channels != 1 || (!eld && format.codec != AirPlayAudioRouting.Codec.LPCM)) return null
+        val rate = format.sampleRate
+        val frames = stream.framesPerPacket.takeIf { it in 1..640 } ?: if (eld) 480 else minOf(rate / 50, 480)
+        if (eld && frames != 480 && frames != 512) return null
         if (!ringing) setCall(true)
         val owner = id
         val open = factory ?: return null
         val encoder = VoicePackets(shared, connection)
-        val channel = open.open(rate, frames) { pcm ->
-            if (pcm.size == frames * 2 && state.value?.let { it.id == owner && it.active } == true)
-                send(encoder.packet(pcm), stream.peerPort)
+        val channel = open.open(rate, frames, eld) { body ->
+            if (state.value?.let { it.id == owner && it.active } == true) {
+                if (eld) send(encoder.encoded(body, frames), stream.peerPort)
+                else if (body.size == frames * 2) send(encoder.packet(body), stream.peerPort)
+            }
         }
         voice = channel
         return channel
@@ -134,6 +172,8 @@ class CarPlayPhone : Closeable {
 
     @Synchronized override fun close() {
         closed = true
+        sendCommand = null
+        current.compareAndSet(this, null)
         player.compareAndSet(lastPlayback, null)
         end()
     }
@@ -151,11 +191,15 @@ class VoicePackets(shared: ByteArray, connection: String) {
 
     fun packet(pcm: ByteArray): ByteArray {
         require(pcm.size in 2..1280 && pcm.size % 2 == 0)
+        return encoded(pcm.copyOf().also(AudioPacketOpener::swapS16InPlace), pcm.size / 2)
+    }
+
+    fun encoded(payload: ByteArray, frames: Int): ByteArray {
+        require(payload.size in 1..1280 && frames in 1..640)
         val header = ByteBuffer.allocate(12).put(0x80.toByte()).put(100.toByte())
             .putShort(seq++.toShort()).putInt(samples).putInt(0).array()
-        samples += pcm.size / 2
+        samples += frames
         val nonce = Nonces.counter(counter++)
-        val payload = pcm.copyOf().also(AudioPacketOpener::swapS16InPlace)
         val sealed = CarPlayCrypto.chachaSeal(key, nonce, payload, header.copyOfRange(4, 12))
         return header + sealed + nonce.copyOfRange(4, 12)
     }

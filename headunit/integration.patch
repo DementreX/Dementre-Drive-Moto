@@ -10,7 +10,7 @@ index 6f90f77..e631346 100644
 
      private var startedActivityCount = 0
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt b/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
-index f2f8a31..9191d02 100644
+index f2f8a31..5985579 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
 +++ b/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
 @@ -285,5 +285,5 @@ class AapService : Service() {
@@ -34,6 +34,13 @@ index f2f8a31..9191d02 100644
 +            AppLog.i("AapService: filled in this device's Bluetooth address so the " +
                  "Bluetooth service can be announced; phone calls need it")
          }
+@@ -1356,5 +1356,5 @@ class AapService : Service() {
+             recordAudioGranted = PermissionChecker.checkSelfPermission(
+                 this, Manifest.permission.RECORD_AUDIO) == PermissionChecker.PERMISSION_GRANTED,
+-            headUnitMicEnabled = settings.useHeadUnitMicrophone)
++            headUnitMicEnabled = settings.useHeadUnitMicrophone || drive.receiver.CarPlayPhone.call.value?.active == true)
+
+         // The mask can come back without the microphone type when the permission or the setting
 @@ -1565,5 +1565,10 @@ class AapService : Service() {
 
      private fun watchCarModeSource(phase: kotlinx.coroutines.flow.Flow<*>) {
@@ -46,7 +53,7 @@ index f2f8a31..9191d02 100644
 +        }
      }
 
-@@ -2089,4 +2094,33 @@ class AapService : Service() {
+@@ -2089,4 +2094,31 @@ class AapService : Service() {
      }
 
 +    val carPlayMedia = drive.receiver.CarPlayMediaControls(
@@ -65,8 +72,6 @@ index f2f8a31..9191d02 100644
 +        },
 +        mode = { settings.mediaKeyRouting },
 +        bindings = { settings.keyBindings },
-+        audioOnReceiver = { settings.enableAudioSink },
-+        competingLink = { commManager.btMediaLinkForKeys() },
 +        learning = { carKeysManager.isLearning },
 +    )
 +
@@ -80,7 +85,7 @@ index f2f8a31..9191d02 100644
 +
      private fun setupMediaSession() {
          val mbr = ComponentName(this, MediaButtonReceiver::class.java)
-@@ -2096,6 +2130,9 @@ class AapService : Service() {
+@@ -2096,6 +2128,9 @@ class AapService : Service() {
                      MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
              )
 -            setCallback(object : MediaSessionCompat.Callback() {
@@ -92,7 +97,7 @@ index f2f8a31..9191d02 100644
 +                override fun otherButton(mediaButtonEvent: Intent?): Boolean {
                      val keyEvent = mediaButtonEvent?.let { IntentCompat.getParcelableExtra(it, Intent.EXTRA_KEY_EVENT, android.view.KeyEvent::class.java) }
 
-@@ -2140,35 +2177,5 @@ class AapService : Service() {
+@@ -2140,35 +2175,5 @@ class AapService : Service() {
                      }
 
 -                    return super.onMediaButtonEvent(mediaButtonEvent)
@@ -129,13 +134,13 @@ index f2f8a31..9191d02 100644
 +                    return super.otherButton(mediaButtonEvent)
                  }
              })
-@@ -3981,4 +3988,5 @@ class AapService : Service() {
+@@ -3981,4 +3986,5 @@ class AapService : Service() {
              AppLog.e("Error releasing MediaSession: ${e.message}")
          }
 +        carPlayMedia.reset()
          mediaSession = null
          // No owner means queued capture must decline; retained claims already reject after shutdown.
-@@ -4625,4 +4633,14 @@ class AapService : Service() {
+@@ -4625,4 +4631,14 @@ class AapService : Service() {
                  // observer in observeConnectionState() handles the rest — nothing to do here.
              }
 +            ACTION_DRIVE_CARPLAY_WIFI -> {
@@ -150,18 +155,55 @@ index f2f8a31..9191d02 100644
 +            }
              ACTION_CHECK_USB             -> usbLauncherManager.checkOnRequest(
                  userRequested = intent?.getBooleanExtra(EXTRA_USER_REQUESTED, false) == true,
-@@ -5024,4 +5042,5 @@ class AapService : Service() {
+@@ -5024,4 +5040,5 @@ class AapService : Service() {
          const val ACTION_NATIVE_AA_PROMPT_DISMISSED = "com.andrerinas.openheadunit.ACTION_NATIVE_AA_PROMPT_DISMISSED"
          const val ACTION_NEARBY_CONNECT             = "com.andrerinas.openheadunit.ACTION_NEARBY_CONNECT"
 +        const val ACTION_DRIVE_CARPLAY_WIFI = "drive.dementre.CARPLAY_WIFI"
          const val ACTION_CHECK_USB                 = "com.andrerinas.openheadunit.ACTION_CHECK_USB"
          const val ACTION_STOP_SERVICE              = "com.andrerinas.openheadunit.aap.action.STOP_SERVICE"
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaybox/CarPlayBoxSinks.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaybox/CarPlayBoxSinks.kt
-index 7defb7d..8252b23 100644
+index 7defb7d..083e321 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaybox/CarPlayBoxSinks.kt
 +++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaybox/CarPlayBoxSinks.kt
-@@ -197,4 +197,7 @@ class AudioDecoderBoxSink(
-         if (!settings.enableAudioSink) return
+@@ -156,19 +156,21 @@ class AudioDecoderBoxSink(
+     private val settings: Settings,
+     private val focus: BoxAudioFocus = NoOpBoxAudioFocus,
++    private val nativeCarPlay: Boolean = false,
+ ) : BoxAudioSink {
+
+     private var session: AudioDecoder.PlaybackSession? = null
++    private val enabled get() = nativeCarPlay || settings.enableAudioSink
+
+     override fun open() {
+-        if (!settings.enableAudioSink) return
++        if (!enabled) return
+         session = audioDecoder.openSession(AudioDecoder.PlaybackCallbacks())
+     }
+
+     override fun configure(channel: Int, format: CarPlayBoxAudioFormat.Format) {
+-        if (!settings.enableAudioSink) return
++        if (!enabled) return
+         val s = session ?: return
+-        // Car usages replace the stream choices; see AudioRoutingPolicy. Null keeps the streams.
+-        val carUsage = if (settings.usesCarAudioUsages) AudioRoutingPolicy.carOutput(channel) else null
+-        val stream = carUsage?.legacyStream ?: AudioConfigs.stream(channel, settings)
++        // Native CarPlay uses the helmet's AudioTrack independently of the Android Auto profile.
++        val carUsage = if (!nativeCarPlay && settings.usesCarAudioUsages) AudioRoutingPolicy.carOutput(channel) else null
++        val stream = if (nativeCarPlay) AudioManager.STREAM_MUSIC else carUsage?.legacyStream ?: AudioConfigs.stream(channel, settings)
+         focus.request(stream, focusGainFor(channel), carUsage)
+         val offset = when (channel) {
+@@ -187,5 +189,5 @@ class AudioDecoderBoxSink(
+             audioQueueCapacity = settings.audioQueueCapacity,
+             attachHwDspEqualizer = settings.attachHwDspEqualizer,
+-            preferAAudio = settings.useAAudioOutput,
++            preferAAudio = !nativeCarPlay && settings.useAAudioOutput,
+             isAdts = false,
+             session = s,
+@@ -195,6 +197,9 @@ class AudioDecoderBoxSink(
+
+     override fun write(channel: Int, buf: ByteArray, off: Int, len: Int) {
+-        if (!settings.enableAudioSink) return
++        if (!enabled) return
          val s = session ?: return
 +        if (channel == Channel.ID_AUD && len > 0) {
 +            com.andrerinas.openheadunit.aap.AapService.instance?.carPlayMedia?.noteAudio()
@@ -197,16 +239,44 @@ index 96f98f9..4e0019c 100644
          val btLink = App.provide(this).commManager.btMediaLinkForKeys()
          val report = CarPlayHidInput.reportForKey(
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt
-index a5262e7..02fd150 100644
+index a5262e7..bdc15e9 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt
 +++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt
-@@ -175,5 +175,5 @@ object CarPlayNativeWiring {
+@@ -162,5 +162,6 @@ object CarPlayNativeWiring {
+             storage = AirPlayStorage(File(CarPlayIdentityFile.privateDir(context), "carplay/airplay")),
+             video = VideoDecoderBoxSink(app.videoDecoder),
+-            audio = AudioDecoderBoxSink(app.audioDecoder, app.settings, com.andrerinas.openheadunit.connection.carplaybox.AndroidBoxAudioFocus(context)),
++            audio = AudioDecoderBoxSink(app.audioDecoder, app.settings,
++                com.andrerinas.openheadunit.connection.carplaybox.AndroidBoxAudioFocus(context), nativeCarPlay = true),
+             gate = ArbiterBoxGate,
+             // Read at each attach, so a setting or an identity changed mid-session counts at the next one.
+@@ -175,5 +176,5 @@ object CarPlayNativeWiring {
                  )
              },
 -            product = CarPlayNativeProduct("Open Headunit", "OpenHeadunit1,1", "Open Headunit", BuildConfig.VERSION_NAME, "1.0"),
 +            product = CarPlayNativeProduct("Dementre Drive", "DementreDrive1,1", "DementreX", BuildConfig.VERSION_NAME, "1.0"),
              displaySize = { metrics.widthPixels to metrics.heightPixels },
              densityDpi = { metrics.densityDpi },
+@@ -195,5 +196,6 @@ object CarPlayNativeWiring {
+             context = context,
+             video = VideoDecoderBoxSink(app.videoDecoder),
+-            audio = AudioDecoderBoxSink(app.audioDecoder, app.settings, com.andrerinas.openheadunit.connection.carplaybox.AndroidBoxAudioFocus(context)),
++            audio = AudioDecoderBoxSink(app.audioDecoder, app.settings,
++                com.andrerinas.openheadunit.connection.carplaybox.AndroidBoxAudioFocus(context), nativeCarPlay = true),
+             gate = ArbiterBoxGate,
+             aaSessionLive = aaSessionLive,
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt
+index c5531cc..9973919 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt
+@@ -50,5 +50,6 @@ data class CarPlayNativeOptions(
+                 rightHandDrive = settings.rightHandDrive,
+                 nightMode = night,
+-                disableAudioOutput = !settings.enableAudioSink,
++                // "Audio on phone" belongs to Android Auto. Native CarPlay always receives audio.
++                disableAudioOutput = false,
+                 fps = settings.fpsLimit,
+                 overrideDpi = settings.carPlayDpi,
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeManager.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeManager.kt
 index 8364caa..3e101bd 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeManager.kt
@@ -219,8 +289,34 @@ index 8364caa..3e101bd 100644
 +        }
          override fun onIdentified() = owner.post(Event.IdentificationAccepted)
          override fun onAuthenticated() = owner.post(Event.Authenticated)
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayAudioRouting.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayAudioRouting.kt
+index b411b46..6fbabb0 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayAudioRouting.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayAudioRouting.kt
+@@ -14,5 +14,5 @@ object AirPlayAudioRouting {
+     const val STREAM_TYPE_MAIN_HIGH_AUDIO = 102
+
+-    enum class Codec { LPCM, AAC_LC, OPUS }
++    enum class Codec { LPCM, AAC_LC, AAC_ELD, OPUS }
+
+     class Format(val codec: Codec, val sampleRate: Int, val channels: Int) {
+@@ -20,5 +20,5 @@ object AirPlayAudioRouting {
+         val sinkFormat: CarPlayBoxAudioFormat.Format?
+             get() = when (codec) {
+-                Codec.LPCM -> CarPlayBoxAudioFormat.Format(sampleRate, channels, isAac = false)
++                Codec.LPCM, Codec.AAC_ELD -> CarPlayBoxAudioFormat.Format(sampleRate, channels, isAac = false)
+                 Codec.AAC_LC -> CarPlayBoxAudioFormat.Format(sampleRate, channels, isAac = true)
+                 Codec.OPUS -> null
+@@ -48,4 +48,7 @@ object AirPlayAudioRouting {
+     /** A format word that names no known bit falls back to 44.1 kHz stereo PCM, as both references do. */
+     fun formatFor(bits: Long): Format = when {
++        bits == 0x0400_0000L -> Format(Codec.AAC_ELD, 16_000, 1)
++        bits == 0x0800_0000L -> Format(Codec.AAC_ELD, 24_000, 1)
++        bits == 0x1_0000_0000L -> Format(Codec.AAC_ELD, 48_000, 1)
+         bits and OPUS_MASK != 0L -> Format(Codec.OPUS, 48_000, 1)
+         bits and (AAC_LC_44K_STEREO or AAC_LC_48K_STEREO) != 0L ->
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayServer.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayServer.kt
-index a70a5b1..c3f0ba6 100644
+index a70a5b1..4b52724 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayServer.kt
 +++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayServer.kt
 @@ -106,6 +106,13 @@ class AirPlayServer(
@@ -254,8 +350,16 @@ index a70a5b1..c3f0ba6 100644
 +                val type = message?.get("type")?.asText
                  if (type != null) AppLog.d("CarPlayNative: phone command $type")
                  if (type == "requestUI") {
-@@ -487,5 +497,11 @@ class AirPlayServer(
+@@ -374,4 +384,5 @@ class AirPlayServer(
+             own.spawn("carplay-event-write") { writeEvents() }
+             eventReady = true
++            phone.attachAudioControl(::send)
+             AppLog.i("CarPlayNative: event channel open")
+             var pending = ByteArray(0)
+@@ -486,6 +497,13 @@ class AirPlayServer(
+             val receiver = AudioReceiver(
                  StreamKeys.dataStream(shared, id), sockets, peer, stream.type, stream.audioType, format, channel, formats, audio, group,
++                phone::noteMedia, stream.framesPerPacket,
              )
 -            val (data, control) = receiver.listen()
 +            val (data, control) = receiver.listen { socket ->
@@ -268,10 +372,19 @@ index a70a5b1..c3f0ba6 100644
              return SetupNegotiation.audioEntry(stream, data, control)
          }
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayStreams.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayStreams.kt
-index 430f957..dfb33a2 100644
+index 430f957..5d24fe0 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayStreams.kt
 +++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayStreams.kt
-@@ -179,13 +179,14 @@ internal class AudioReceiver(
+@@ -174,19 +174,42 @@ internal class AudioReceiver(
+     private val sink: BoxAudioSink,
+     private val resources: Resources,
++    private val onMedia: () -> Unit,
++    private val framesPerPacket: Int,
+ ) {
++    private val isMedia = streamType == AirPlayAudioRouting.STREAM_TYPE_MAIN_HIGH_AUDIO ||
++        (streamType == AirPlayAudioRouting.STREAM_TYPE_AUDIO && audioType.equals("media", true))
+     private val opener = AudioPacketOpener(key)
+     private var foreignLogged = false
 
      /** The data port and the control port. */
 -    fun listen(): Pair<Int, Int> {
@@ -280,43 +393,56 @@ index 430f957..dfb33a2 100644
          val control = resources.track(sockets.bindUdp(port = 0, receiveBufferBytes = RECEIVE_BUFFER_BYTES))
 -        resources.spawn("carplay-audio") { receive(data) }
 +        val voice = openVoice(data)
-+        resources.spawn("carplay-audio") { receive(data, voice) }
++        resources.spawn("carplay-audio") {
++            if (format.codec == AirPlayAudioRouting.Codec.AAC_ELD) {
++                try {
++                    drive.receiver.EldCodec(format.sampleRate, framesPerPacket.takeIf { it > 0 } ?: 480, false)
++                        .use { receive(data, voice, it) }
++                } catch (_: Exception) {
++                    AppLog.w("CarPlayNative: AAC-ELD voice stream unavailable")
++                }
++            } else receive(data, voice, null)
++        }
          resources.spawn("carplay-audio-control") { drain(control) }
          return data.localPort to control.localPort
      }
 
 -    private fun receive(socket: AirPlayUdpEndpoint) {
-+    private fun receive(socket: AirPlayUdpEndpoint, voice: drive.receiver.CarPlayPhone.Voice?) {
++    private fun receive(socket: AirPlayUdpEndpoint, voice: drive.receiver.CarPlayPhone.Voice?, eld: drive.receiver.EldCodec?) {
          val sinkFormat = format.sinkFormat
++        fun play(bytes: ByteArray) {
++            if (voice != null) return voice.play(bytes)
++            if (sinkFormat == null) return
++            if (formats.needsConfigure(channel, sinkFormat)) {
++                AppLog.i("CarPlayNative: audio $streamType $audioType ${format.codec} ${sinkFormat.sampleRate}Hz/${sinkFormat.channels}")
++                sink.configure(channel, sinkFormat)
++            }
++            sink.write(channel, bytes, 0, bytes.size)
++        }
          val buffer = ByteArray(DATAGRAM_BYTES)
-@@ -200,4 +201,9 @@ internal class AudioReceiver(
+         while (true) {
+@@ -200,15 +223,11 @@ internal class AudioReceiver(
              when (opened) {
                  is AudioPacketOpener.Result.Opened -> {
-+                    if (voice != null) {
-+                        AudioPacketOpener.swapS16InPlace(opened.payload)
-+                        voice.play(opened.payload)
-+                        continue
-+                    }
-                     if (formats.needsConfigure(channel, sinkFormat)) {
-                         val codecTag = if (sinkFormat.isAac) " AAC" else ""
-diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
-index ef988dd..3eda111 100644
---- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
-+++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
-@@ -249,5 +249,5 @@ object InfoPlist {
-                 listOf(
-                     entry(102, "media", 0xC0_0000L, null),
--                    entry(100, "telephony", 0x0C00_0054L, 0x0C00_0054L),
-+                    entry(100, "telephony", 0x54L, 0x54L),
-                     entry(100, "speechRecognition", 0x0C00_0054L, 0x0C00_0054L),
-                     entry(100, "default", 0x1_0C00_0000L, 0x0C00_0000L),
-@@ -270,5 +270,5 @@ object InfoPlist {
-             entry(100, "alert", pcm or opus, null),
-             entry(100, "media", pcmMedia, null),
--            entry(100, "telephony", pcmMono or opus, pcmMono or opus),
-+            entry(100, "telephony", 0x54L, 0x54L),
-             entry(100, "speechRecognition", pcmMono or opus, pcmMono or opus),
-             entry(101, "default", pcm or opus, null),
+-                    if (formats.needsConfigure(channel, sinkFormat)) {
+-                        val codecTag = if (sinkFormat.isAac) " AAC" else ""
+-                        AppLog.i("CarPlayNative: audio $streamType $audioType ${sinkFormat.sampleRate}Hz/${sinkFormat.channels}$codecTag")
+-                        sink.configure(channel, sinkFormat)
+-                    }
+-                    val bytes = if (format.codec == AirPlayAudioRouting.Codec.LPCM) {
+-                        AudioPacketOpener.swapS16InPlace(opened.payload)
+-                    } else {
+-                        opened.payload
++                    if (isMedia && opened.payload.isNotEmpty()) onMedia()
++                    when (format.codec) {
++                        AirPlayAudioRouting.Codec.AAC_ELD -> eld?.process(opened.payload, ::play)
++                        AirPlayAudioRouting.Codec.LPCM -> play(AudioPacketOpener.swapS16InPlace(opened.payload))
++                        AirPlayAudioRouting.Codec.AAC_LC -> play(opened.payload)
++                        AirPlayAudioRouting.Codec.OPUS -> Unit
+                     }
+-                    sink.write(channel, bytes, 0, bytes.size)
+                 }
+                 is AudioPacketOpener.Result.AuthFailed -> if (opened.first) AppLog.w("CarPlayNative: an audio packet failed its tag; dropped")
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/SetupNegotiation.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/SetupNegotiation.kt
 index 185008f..647868d 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/SetupNegotiation.kt

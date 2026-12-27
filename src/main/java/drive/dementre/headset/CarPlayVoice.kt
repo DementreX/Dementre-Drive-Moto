@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.SystemClock
 import com.andrerinas.openheadunit.decoder.audio.MicRecorder
 import drive.receiver.CarPlayPhone
+import drive.receiver.EldCodec
 import java.io.IOException
 import java.util.concurrent.ArrayBlockingQueue
 import kotlinx.coroutines.*
@@ -30,11 +31,11 @@ internal object CarPlayVoice {
     }
 
     fun install(context: Context) {
-        CarPlayPhone.factory = CarPlayPhone.VoiceFactory { rate, frames, transmit ->
+        CarPlayPhone.factory = CarPlayPhone.VoiceFactory { rate, frames, eld, transmit ->
             if (!enabled(context)) null
             else synchronized(this) {
                 current?.close()
-                Duplex(context, rate, frames, transmit).also { current = it; it.start() }
+                Duplex(context, rate, frames, eld, transmit).also { current = it; it.start() }
             }
         }
     }
@@ -45,7 +46,7 @@ internal object CarPlayVoice {
     }
 
     private class Duplex(
-        val context: Context, val rate: Int, val frames: Int, val transmit: (ByteArray) -> Unit,
+        val context: Context, val rate: Int, val frames: Int, val eld: Boolean, val transmit: (ByteArray) -> Unit,
     ) : CarPlayPhone.Voice {
         private val downlink = ArrayBlockingQueue<ByteArray>(8)
         private val audio = context.getSystemService(AudioManager::class.java)
@@ -111,7 +112,8 @@ internal object CarPlayVoice {
                             delay(25)
                         }
                         downlink.clear()
-                        pump(mic, input, track, speaker)
+                        val codec = if (eld) EldCodec(rate, frames, true) else null
+                        codec.use { pump(mic, input, track, speaker, it) }
                     } finally {
                         track.release()
                     }
@@ -121,7 +123,7 @@ internal object CarPlayVoice {
             }
         }
 
-        private suspend fun pump(mic: AudioRecord, input: AudioDeviceInfo, track: AudioTrack, speaker: AudioDeviceInfo) {
+        private suspend fun pump(mic: AudioRecord, input: AudioDeviceInfo, track: AudioTrack, speaker: AudioDeviceInfo, codec: EldCodec?) {
             val buffer = ByteArray(frames * 2)
             var received = 0
             var pending: ByteArray? = null
@@ -147,7 +149,10 @@ internal object CarPlayVoice {
                     currentCoroutineContext().ensureActive()
                     if (current !== this || !enabled(context)) break
                     if (muted) buffer.fill(0)
-                    transmit(buffer)
+                    if (codec == null) transmit(buffer) else codec.process(buffer) {
+                        checkRoute()
+                        if (current === this && enabled(context) && !muted) transmit(it)
+                    }
                     status.value = if (muted) "Микрофон отключён" else "Микрофон гарнитуры передаёт голос в CarPlay"
                     received = 0
                 }

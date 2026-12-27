@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.andrerinas.openheadunit.App
 import com.andrerinas.openheadunit.aap.AapService
 import com.andrerinas.openheadunit.main.MainActivity
+import drive.receiver.CarPlayPhone
 import kotlinx.coroutines.*
 
 @Composable
@@ -37,17 +38,22 @@ internal fun ProjectionPanel(
     var androidWifi by remember(comm) { mutableStateOf(comm.isWirelessSession) }
     val currentDevices by rememberUpdatedState(devices)
     var state by remember(receiver) { mutableStateOf(receiver.session(devices)) }
+    val route by CarPlayPhone.route.collectAsState()
+    val call by CarPlayPhone.call.collectAsState()
+    var receiving by remember(route) { mutableStateOf(false) }
+    var requested by remember(route, receiving, call) { mutableStateOf(false) }
     var setup by remember(receiver) { mutableStateOf<CarPlaySetup>(CarPlaySetup.Checking) }
     var notice by rememberSaveable { mutableStateOf("") }
     var permissionChange by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(visible, receiver) {
+    LaunchedEffect(visible, receiver, route) {
         if (!visible) return@LaunchedEffect
         setup = CarPlaySetup.Checking
         setup = receiver.checkSetup(context)
         while (true) {
             state = receiver.session(currentDevices)
+            receiving = route?.receivingMedia() == true
             androidAuto = comm.isConnected
             androidWifi = comm.isWirelessSession
             delay(1000)
@@ -141,8 +147,22 @@ internal fun ProjectionPanel(
             if (showCarPlay) {
                 val blocked = setup as? CarPlaySetup.Blocked
                 when {
-                    state.live -> Button(onClick = { runAction { receiver.show(context); "" } }, modifier = mainButton) {
-                        Text("Показать CarPlay")
+                    state.live -> {
+                        Button(onClick = { runAction { receiver.show(context); "" } }, modifier = mainButton) {
+                            Text("Показать CarPlay")
+                        }
+                        if (route != null && call == null) {
+                            Text(if (receiving) "Музыка с iPhone поступает на Android"
+                                else "Нет потока музыки с iPhone. Проверьте, включено ли воспроизведение.")
+                            if (!receiving) {
+                                OutlinedButton(onClick = {
+                                    requested = route?.requestAudio() == true
+                                }, enabled = !requested, modifier = mainButton) {
+                                    Text("Вернуть звук в CarPlay")
+                                }
+                                if (requested) Text("Запрос отправлен. Если звук остался на iPhone, остановите CarPlay и подключитесь заново.")
+                            }
+                        }
                     }
                     setup == CarPlaySetup.Checking -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     blocked != null && !state.listening -> {

@@ -114,7 +114,6 @@ internal object OpenHeadunitCarPlay : CarPlayReceiver {
                 listenForUsbDevices = true
                 usbConnectOnPlugIn = true
             }
-            applyHeadsetSettings(this)
         }
         sendReceiverCommand(context, if (wireless) AapService.ACTION_DRIVE_CARPLAY_WIFI else AapService.ACTION_CHECK_USB)
         return if (wireless) "Запуск беспроводного приёмника…" else "Ищем iPhone. Разрешите доступ к USB и подтвердите доверие на iPhone."

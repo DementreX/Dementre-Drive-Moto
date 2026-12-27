@@ -10,6 +10,8 @@ import android.media.AudioManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.*
+import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeOptions
+import com.andrerinas.openheadunit.utils.SystemOptimizer
 import drive.dementre.*
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -48,6 +50,9 @@ class HeadsetIntegrationTest {
         applyHeadsetSettings(settings, false)
         assertFalse(settings.enableAudioSink)
         assertFalse(settings.useHeadUnitMicrophone)
+        val native = CarPlayNativeOptions.fromSettings(settings, false, SystemOptimizer.DisplaySizePreset.values().first())
+        assertFalse("Android Auto must not silence CarPlay", native.disableAudioOutput)
+        assertFalse("CarPlay must preserve the Android Auto preference", settings.enableAudioSink)
         applyHeadsetSettings(settings)
         assertEquals(4, settings.micInputSource)
         assertTrue(settings.enableAudioSink)
