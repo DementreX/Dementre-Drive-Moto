@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.andrerinas.openheadunit.aap.AapService
 import kotlinx.coroutines.delay
 
 class Dashboard : ComponentActivity() {
@@ -93,10 +94,12 @@ class Dashboard : ComponentActivity() {
                         if (motorcycle) {
                             Text("Управление плеером", style = MaterialTheme.typography.titleMedium)
                             listOf(
+                                KeyEvent.KEYCODE_MEDIA_PREVIOUS to "Предыдущий трек",
                                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE to "Воспроизведение / пауза",
                                 KeyEvent.KEYCODE_MEDIA_NEXT to "Следующий трек"
                             ).forEach { (key, title) ->
                                 OutlinedButton(onClick = {
+                                    if (AapService.instance?.carPlayMedia?.click(key) == true) return@OutlinedButton
                                     val now = SystemClock.uptimeMillis()
                                     audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0))
                                     audio.dispatchMediaKeyEvent(KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, key, 0))

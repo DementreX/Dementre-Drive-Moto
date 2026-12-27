@@ -10,9 +10,23 @@ index 6f90f77..e631346 100644
 
      private var startedActivityCount = 0
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt b/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
-index f2f8a31..5e9aa63 100644
+index f2f8a31..9191d02 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
 +++ b/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
+@@ -285,5 +285,5 @@ class AapService : Service() {
+             aaSessionLive = { commManager.isConnected || commManager.connectionState.value is CommManager.ConnectionState.Connecting },
+             ask = { usbLauncherManager.askUsbPermission(it, "CarPlayNative") },
+-        )?.also { watchCarPlayNative(it); watchCarModeSource(it.phase) }
++        )?.also { watchCarPlayNative(it); watchCarModeSource(it.phase); watchCarModeSource(it.ends) }
+     }
+
+@@ -312,5 +312,5 @@ class AapService : Service() {
+             aaSessionLive = { commManager.isConnected || commManager.connectionState.value is CommManager.ConnectionState.Connecting },
+             onRaiseScreen = { serviceScope.launch(Dispatchers.Main) { raiseCarPlayNative() } },
+-        )?.also { watchCarModeSource(it.phase) }
++        )?.also { watchCarModeSource(it.phase); watchCarModeSource(it.ends) }
+     }
+
 @@ -1298,5 +1298,5 @@ class AapService : Service() {
          if (seeded.isNotEmpty() && seeded != settings.bluetoothAddress) {
              settings.bluetoothAddress = seeded
@@ -20,7 +34,108 @@ index f2f8a31..5e9aa63 100644
 +            AppLog.i("AapService: filled in this device's Bluetooth address so the " +
                  "Bluetooth service can be announced; phone calls need it")
          }
-@@ -4625,4 +4625,14 @@ class AapService : Service() {
+@@ -1565,5 +1565,10 @@ class AapService : Service() {
+
+     private fun watchCarModeSource(phase: kotlinx.coroutines.flow.Flow<*>) {
+-        serviceScope.launch { phase.collect { syncCarModeFromCarPlay() } }
++        serviceScope.launch {
++            phase.collect {
++                syncCarModeFromCarPlay()
++                syncCarPlayMedia()
++            }
++        }
+     }
+
+@@ -2089,4 +2094,33 @@ class AapService : Service() {
+     }
+
++    val carPlayMedia = drive.receiver.CarPlayMediaControls(
++        current = {
++            val streaming = com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeSession.Phase.Streaming
++            val wifi = carPlayWirelessManagerIfMade
++            val usb = carPlayNativeManagerIfMade
++            when {
++                commManager.isConnected || commManager.isLoopbackSession -> null
++                wifi?.isLive == true && wifi.phase.value == streaming ->
++                    drive.receiver.CarPlayMediaControls.Link(true, wifi.ends.value, wifi::sendHidReport)
++                usb?.isLive == true && usb.phase.value == streaming ->
++                    drive.receiver.CarPlayMediaControls.Link(false, usb.ends.value, usb::sendHidReport)
++                else -> null
++            }
++        },
++        mode = { settings.mediaKeyRouting },
++        bindings = { settings.keyBindings },
++        audioOnReceiver = { settings.enableAudioSink },
++        competingLink = { commManager.btMediaLinkForKeys() },
++        learning = { carKeysManager.isLearning },
++    )
++
++    private fun syncCarPlayMedia() {
++        carPlayMedia.sync(serviceScope) { playing ->
++            if (!commManager.isConnected && !commManager.isLoopbackSession) {
++                safeMediaSessionCall { carPlayMedia.publish(it, playing) }
++            }
++        }
++    }
++
+     private fun setupMediaSession() {
+         val mbr = ComponentName(this, MediaButtonReceiver::class.java)
+@@ -2096,6 +2130,9 @@ class AapService : Service() {
+                     MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
+             )
+-            setCallback(object : MediaSessionCompat.Callback() {
+-                override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
++            setCallback(object : drive.receiver.CarPlayMediaCallback(carPlayMedia, { code ->
++                commManager.sendKey(code, true, null, "transport-control")
++                commManager.sendKey(code, false, null, "transport-control")
++            }) {
++                override fun otherButton(mediaButtonEvent: Intent?): Boolean {
+                     val keyEvent = mediaButtonEvent?.let { IntentCompat.getParcelableExtra(it, Intent.EXTRA_KEY_EVENT, android.view.KeyEvent::class.java) }
+
+@@ -2140,35 +2177,5 @@ class AapService : Service() {
+                     }
+
+-                    return super.onMediaButtonEvent(mediaButtonEvent)
+-                }
+-
+-                override fun onPause() {
+-                    AppLog.i("MediaSession: Processing transport control action = KEYCODE_MEDIA_PAUSE")
+-                    commManager.sendKey(android.view.KeyEvent.KEYCODE_MEDIA_PAUSE, true, null, "transport-control")
+-                    commManager.sendKey(android.view.KeyEvent.KEYCODE_MEDIA_PAUSE, false, null, "transport-control")
+-                }
+-
+-                override fun onPlay() {
+-                    AppLog.i("MediaSession: Processing transport control action = KEYCODE_MEDIA_PLAY")
+-                    commManager.sendKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY, true, null, "transport-control")
+-                    commManager.sendKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY, false, null, "transport-control")
+-                }
+-
+-                override fun onSkipToNext() {
+-                    AppLog.i("MediaSession: Processing transport control action = KEYCODE_MEDIA_NEXT")
+-                    commManager.sendKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT, true, null, "transport-control")
+-                    commManager.sendKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT, false, null, "transport-control")
+-                }
+-
+-                override fun onSkipToPrevious() {
+-                    AppLog.i("MediaSession: Processing transport control action = KEYCODE_MEDIA_PREVIOUS")
+-                    commManager.sendKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS, true, null, "transport-control")
+-                    commManager.sendKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS, false, null, "transport-control")
+-                }
+-
+-                override fun onStop() {
+-                    AppLog.i("MediaSession: Processing transport control action = KEYCODE_MEDIA_STOP")
+-                    commManager.sendKey(android.view.KeyEvent.KEYCODE_MEDIA_STOP, true, null, "transport-control")
+-                    commManager.sendKey(android.view.KeyEvent.KEYCODE_MEDIA_STOP, false, null, "transport-control")
++                    return super.otherButton(mediaButtonEvent)
+                 }
+             })
+@@ -3981,4 +3988,5 @@ class AapService : Service() {
+             AppLog.e("Error releasing MediaSession: ${e.message}")
+         }
++        carPlayMedia.reset()
+         mediaSession = null
+         // No owner means queued capture must decline; retained claims already reject after shutdown.
+@@ -4625,4 +4633,14 @@ class AapService : Service() {
                  // observer in observeConnectionState() handles the rest — nothing to do here.
              }
 +            ACTION_DRIVE_CARPLAY_WIFI -> {
@@ -35,12 +150,52 @@ index f2f8a31..5e9aa63 100644
 +            }
              ACTION_CHECK_USB             -> usbLauncherManager.checkOnRequest(
                  userRequested = intent?.getBooleanExtra(EXTRA_USER_REQUESTED, false) == true,
-@@ -5024,4 +5034,5 @@ class AapService : Service() {
+@@ -5024,4 +5042,5 @@ class AapService : Service() {
          const val ACTION_NATIVE_AA_PROMPT_DISMISSED = "com.andrerinas.openheadunit.ACTION_NATIVE_AA_PROMPT_DISMISSED"
          const val ACTION_NEARBY_CONNECT             = "com.andrerinas.openheadunit.ACTION_NEARBY_CONNECT"
 +        const val ACTION_DRIVE_CARPLAY_WIFI = "drive.dementre.CARPLAY_WIFI"
          const val ACTION_CHECK_USB                 = "com.andrerinas.openheadunit.ACTION_CHECK_USB"
          const val ACTION_STOP_SERVICE              = "com.andrerinas.openheadunit.aap.action.STOP_SERVICE"
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaybox/CarPlayBoxSinks.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaybox/CarPlayBoxSinks.kt
+index 7defb7d..8252b23 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaybox/CarPlayBoxSinks.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaybox/CarPlayBoxSinks.kt
+@@ -197,4 +197,7 @@ class AudioDecoderBoxSink(
+         if (!settings.enableAudioSink) return
+         val s = session ?: return
++        if (channel == Channel.ID_AUD && len > 0) {
++            com.andrerinas.openheadunit.aap.AapService.instance?.carPlayMedia?.noteAudio()
++        }
+         audioDecoder.decode(channel, buf, off, len, s)
+     }
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt
+index 96f98f9..4e0019c 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt
+@@ -53,5 +53,5 @@ class CarPlayNativeActivity : SurfaceActivity(), IProjectionView.Callbacks {
+             val event = IntentCompat.getParcelableExtra(intent, KeyIntent.extraEvent, KeyEvent::class.java) ?: return
+             if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) {
+-                dispatchCarPlayKey(event.keyCode, event.action == KeyEvent.ACTION_DOWN)
++                dispatchCarPlayKey(event)
+             }
+         }
+@@ -310,5 +310,5 @@ class CarPlayNativeActivity : SurfaceActivity(), IProjectionView.Callbacks {
+     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+         if ((event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) &&
+-            dispatchCarPlayKey(event.keyCode, event.action == KeyEvent.ACTION_DOWN)
++            dispatchCarPlayKey(event)
+         ) {
+             return true
+@@ -317,5 +317,8 @@ class CarPlayNativeActivity : SurfaceActivity(), IProjectionView.Callbacks {
+     }
+
+-    private fun dispatchCarPlayKey(keyCode: Int, isDown: Boolean): Boolean {
++    private fun dispatchCarPlayKey(event: KeyEvent): Boolean {
++        if (AapService.instance?.carPlayMedia?.button(event) == true) return true
++        val keyCode = event.keyCode
++        val isDown = event.action == KeyEvent.ACTION_DOWN
+         val btLink = App.provide(this).commManager.btMediaLinkForKeys()
+         val report = CarPlayHidInput.reportForKey(
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt
 index a5262e7..02fd150 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt

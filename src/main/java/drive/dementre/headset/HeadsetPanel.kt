@@ -8,12 +8,14 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
+import com.andrerinas.openheadunit.aap.AapService
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -106,6 +108,23 @@ private fun HeadsetControls(visible: Boolean, audio: AudioManager) {
     }
 
     Text("Сопрягите гарнитуру с этим Android. Выбранный выход используется для музыки и навигации проекции. Для FODSPORTS выберите режим Phone pairing в инструкции вашей модели.")
+    AapService.instance?.carPlayMedia?.let { controls ->
+        val last by controls.status.collectAsState()
+        val command = last
+        if (command == null) {
+            Text("Для проверки кнопок запустите музыку в CarPlay и нажмите кнопку гарнитуры.")
+        } else {
+            val name = when (command.key) {
+                KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> "Пауза"
+                KeyEvent.KEYCODE_MEDIA_PLAY -> "Воспроизведение"
+                KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> "Следующий трек"
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> "Предыдущий трек"
+                else -> "Воспроизведение / пауза"
+            }
+            val state = if (command.accepted) "В очереди CarPlay" else "Ошибка отправки в CarPlay"
+            Text("Команда №${command.count} · $name · $state")
+        }
+    }
     OutlinedButton(onClick = {
         try { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
         catch (_: ActivityNotFoundException) { result = "Откройте настройки Bluetooth через системное меню" }
