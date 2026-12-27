@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -37,6 +38,13 @@ class Dashboard : ComponentActivity() {
         super.onStop()
     }
 
+    private fun exitDrive() {
+        if (isFinishing) return
+        // A service start may still be queued. Never start a new receiver just to close it.
+        AapService.instance?.stopForUserExit() ?: stopService(Intent(this, AapService::class.java))
+        finishAndRemoveTask()
+    }
+
     private fun openApp(intent: Intent) {
         try {
             startActivity(intent)
@@ -53,6 +61,7 @@ class Dashboard : ComponentActivity() {
         val usb = getSystemService(UsbManager::class.java)
         val audio = getSystemService(AudioManager::class.java)
         setContent {
+            BackHandler { exitDrive() }
             var motorcycle by remember { mutableStateOf(prefs.getBoolean("motorcycle", true)) }
             var wifi by remember { mutableStateOf(false) }
             var devices by remember { mutableStateOf(emptyList<android.hardware.usb.UsbDevice>()) }
@@ -128,6 +137,9 @@ class Dashboard : ComponentActivity() {
                                 android.widget.Toast.makeText(this@Dashboard, "Установите браузер для просмотра релизов", android.widget.Toast.LENGTH_LONG).show()
                             }
                         }) { Text("Релизы на GitHub") }
+                        OutlinedButton(onClick = ::exitDrive, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                            Text("Выйти из приложения")
+                        }
                     }
                 }
             }

@@ -10,38 +10,68 @@ index 6f90f77..e631346 100644
 
      private var startedActivityCount = 0
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt b/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
-index f2f8a31..5985579 100644
+index f2f8a31..fe86a11 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
 +++ b/app/src/main/java/com/andrerinas/openheadunit/aap/AapService.kt
-@@ -285,5 +285,5 @@ class AapService : Service() {
+@@ -261,4 +261,5 @@ class AapService : Service() {
+
+     private fun raiseCarPlayScreen(base: Intent, what: String) {
++        if (isDestroying) return
+         val intent = base.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+         val strategy = ActivityLaunchPolicy.chooseLaunchStrategy(
+@@ -285,5 +286,5 @@ class AapService : Service() {
              aaSessionLive = { commManager.isConnected || commManager.connectionState.value is CommManager.ConnectionState.Connecting },
              ask = { usbLauncherManager.askUsbPermission(it, "CarPlayNative") },
 -        )?.also { watchCarPlayNative(it); watchCarModeSource(it.phase) }
 +        )?.also { watchCarPlayNative(it); watchCarModeSource(it.phase); watchCarModeSource(it.ends) }
      }
 
-@@ -312,5 +312,5 @@ class AapService : Service() {
+@@ -302,5 +303,5 @@ class AapService : Service() {
+
+     /** The one native CarPlay session this service runs, or null below the CarPlay API floor. Stopped in [onDestroy]. */
+-    val carPlayNativeManager: CarPlayNativeManager? get() = carPlayNativeLazy.value
++    val carPlayNativeManager: CarPlayNativeManager? get() = if (isDestroying) null else carPlayNativeLazy.value
+
+     /** The manager if one was made, without making it: for a path that must not start native CarPlay. */
+@@ -312,13 +313,13 @@ class AapService : Service() {
              aaSessionLive = { commManager.isConnected || commManager.connectionState.value is CommManager.ConnectionState.Connecting },
              onRaiseScreen = { serviceScope.launch(Dispatchers.Main) { raiseCarPlayNative() } },
 -        )?.also { watchCarModeSource(it.phase) }
 +        )?.also { watchCarModeSource(it.phase); watchCarModeSource(it.ends) }
      }
 
-@@ -1298,5 +1298,5 @@ class AapService : Service() {
+     /** The wireless CarPlay manager, or null below the CarPlay API floor. Stopped in [onDestroy]. */
+     val carPlayWirelessManager: com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessManager?
+-        get() = carPlayWirelessLazy.value
++        get() = synchronized(carPlayWirelessLazy) { if (isDestroying) null else carPlayWirelessLazy.value }
+
+     val carPlayWirelessManagerIfMade: com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessManager?
+-        get() = if (carPlayWirelessLazy.isInitialized()) carPlayWirelessLazy.value else null
++        get() = synchronized(carPlayWirelessLazy) { if (carPlayWirelessLazy.isInitialized()) carPlayWirelessLazy.value else null }
+     private val selfLauncherManager = SelfLauncherManager(this, wifiLauncherManager)
+     private val carKeysManager by lazy { App.provide(this).carKeysManager }
+@@ -470,5 +471,5 @@ class AapService : Service() {
+      * flow observers that would otherwise update the already-dismissed notification.
+      */
+-    private var isDestroying = false
++    @Volatile private var isDestroying = false
+     internal val isStopping: Boolean get() = isDestroying
+     private var hasEverConnected = false
+@@ -1298,5 +1299,5 @@ class AapService : Service() {
          if (seeded.isNotEmpty() && seeded != settings.bluetoothAddress) {
              settings.bluetoothAddress = seeded
 -            AppLog.i("AapService: filled in this device's Bluetooth address ($seeded) so the " +
 +            AppLog.i("AapService: filled in this device's Bluetooth address so the " +
                  "Bluetooth service can be announced; phone calls need it")
          }
-@@ -1356,5 +1356,5 @@ class AapService : Service() {
+@@ -1356,5 +1357,5 @@ class AapService : Service() {
              recordAudioGranted = PermissionChecker.checkSelfPermission(
                  this, Manifest.permission.RECORD_AUDIO) == PermissionChecker.PERMISSION_GRANTED,
 -            headUnitMicEnabled = settings.useHeadUnitMicrophone)
 +            headUnitMicEnabled = settings.useHeadUnitMicrophone || drive.receiver.CarPlayPhone.call.value?.active == true)
 
          // The mask can come back without the microphone type when the permission or the setting
-@@ -1565,5 +1565,10 @@ class AapService : Service() {
+@@ -1565,5 +1566,10 @@ class AapService : Service() {
 
      private fun watchCarModeSource(phase: kotlinx.coroutines.flow.Flow<*>) {
 -        serviceScope.launch { phase.collect { syncCarModeFromCarPlay() } }
@@ -53,7 +83,7 @@ index f2f8a31..5985579 100644
 +        }
      }
 
-@@ -2089,4 +2094,31 @@ class AapService : Service() {
+@@ -2089,4 +2095,31 @@ class AapService : Service() {
      }
 
 +    val carPlayMedia = drive.receiver.CarPlayMediaControls(
@@ -85,7 +115,7 @@ index f2f8a31..5985579 100644
 +
      private fun setupMediaSession() {
          val mbr = ComponentName(this, MediaButtonReceiver::class.java)
-@@ -2096,6 +2128,9 @@ class AapService : Service() {
+@@ -2096,6 +2129,9 @@ class AapService : Service() {
                      MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
              )
 -            setCallback(object : MediaSessionCompat.Callback() {
@@ -97,7 +127,7 @@ index f2f8a31..5985579 100644
 +                override fun otherButton(mediaButtonEvent: Intent?): Boolean {
                      val keyEvent = mediaButtonEvent?.let { IntentCompat.getParcelableExtra(it, Intent.EXTRA_KEY_EVENT, android.view.KeyEvent::class.java) }
 
-@@ -2140,35 +2175,5 @@ class AapService : Service() {
+@@ -2140,35 +2176,5 @@ class AapService : Service() {
                      }
 
 -                    return super.onMediaButtonEvent(mediaButtonEvent)
@@ -134,13 +164,161 @@ index f2f8a31..5985579 100644
 +                    return super.otherButton(mediaButtonEvent)
                  }
              })
-@@ -3981,4 +3986,5 @@ class AapService : Service() {
+@@ -3881,19 +3887,68 @@ class AapService : Service() {
+
+     override fun onTaskRemoved(rootIntent: Intent?) {
+-        if (!com.andrerinas.openheadunit.main.ExitActionPolicy.shouldRestartOnTaskRemoved(isDestroying, destroyIsUserStop)) {
+-            AppLog.i("AapService: onTaskRemoved ignored (service is shutting down)")
+-            super.onTaskRemoved(rootIntent)
+-            return
+-        }
+-        AppLog.i("AapService: onTaskRemoved — attempting restart")
+-        try {
+-            val restartIntent = Intent(this, AapService::class.java)
+-            ContextCompat.startForegroundService(this, restartIntent)
+-        } catch (e: Exception) {
+-            AppLog.e("AapService: failed to restart after task removal: ${e.message}")
++        // USB permission and onboarding use independent, hidden tasks.
++        val root = rootIntent?.component?.className
++        if (root == null || root == "$packageName.Dashboard" ||
++            root == MainActivity::class.java.name || root == CarPlayNativeActivity::class.java.name ||
++            root == CarPlayBoxActivity::class.java.name || root == AapProjectionActivity::class.java.name) {
++            stopForUserExit()
+         }
+         super.onTaskRemoved(rootIntent)
+     }
+
++    /** Swipe, dashboard Back and the existing notification Stop share a single teardown. */
++    @androidx.annotation.MainThread
++    fun stopForUserExit() {
++        if (isDestroying) return
++        AppLog.i("Stop action received. Broadcasting finish request to activities.")
++        destroyIsUserStop = true
++        sendBroadcast(Intent("com.andrerinas.openheadunit.ACTION_FINISH_ACTIVITIES").apply {
++            setPackage(packageName)
++        })
++        stopForegroundForShutdown()
++        carPlayNativeManagerIfMade?.stop(CarPlayNativeManager.USER_EXIT)
++        val directDone = carPlayWirelessManagerIfMade?.shutdown()
++        // Asked before the disconnect, and the latch made before it too. The teardown that
++        // gives the network back runs on serviceScope and suspends on the disconnect, and
++        // onDestroy cancels that scope: a stopSelf() taken here killed it at the await and left
++        // the group up for the next bring-up to meet as a busy create.
++        val teardownDone = if (
++            ServiceStopWaitPolicy.waitsForWirelessTeardown(
++                sessionConnected = commManager.isConnected,
++                wirelessLauncherActive = wifiLauncherManager.isActive,
++            )
++        ) CompletableDeferred<Unit>() else null
++        exitTeardownDone = teardownDone
++        if (commManager.isConnected) commManager.disconnect(sendByeBye = true)
++        // Collection uses queued Main dispatch. Bind the waiter to the state just
++        // published so an older queued terminal notification cannot finish this Stop.
++        exitTeardownState = commManager.connectionState.value as? CommManager.ConnectionState.Disconnected
++        selfLauncherManager.stop(wasConnected = false)
++        if (teardownDone == null && directDone?.isCompleted != false) {
++            stopSelf()
++        } else {
++            serviceScope.launch {
++                val gaveItBack = withTimeoutOrNull(ServiceStopWaitPolicy.TEARDOWN_TIMEOUT_MS) {
++                    directDone?.await()
++                    teardownDone?.await()
++                    true
++                } == true
++                if (!gaveItBack) {
++                    AppLog.w(
++                        "AapService: the wireless teardown did not finish in " +
++                            "${ServiceStopWaitPolicy.TEARDOWN_TIMEOUT_MS}ms, so the service stops " +
++                            "anyway. A network left up here is what the next bring-up meets as a " +
++                            "busy create."
++                    )
++                }
++                if (exitTeardownDone === teardownDone) {
++                    exitTeardownDone = null
++                    exitTeardownState = null
++                }
++                stopSelf()
++            }
++        }
++    }
++
+     @SuppressLint("WrongConstant")
+     override fun onDestroy() {
+@@ -3920,5 +3975,5 @@ class AapService : Service() {
+         }
+         if (carPlayNativeLazy.isInitialized()) carPlayNativeLazy.value?.stop("service ending")
+-        if (carPlayWirelessLazy.isInitialized()) carPlayWirelessLazy.value?.stopAll()
++        carPlayWirelessManagerIfMade?.shutdown()
+         ConnectionArbiter.actions = null
+         // The hold outlives this instance; the next one arms from its own onCreate.
+@@ -3981,4 +4036,5 @@ class AapService : Service() {
              AppLog.e("Error releasing MediaSession: ${e.message}")
          }
 +        carPlayMedia.reset()
          mediaSession = null
          // No owner means queued capture must decline; retained claims already reject after shutdown.
-@@ -4625,4 +4631,14 @@ class AapService : Service() {
+@@ -4134,4 +4190,10 @@ class AapService : Service() {
+         }
+
++        // A queued launch or reconnect must not re-arm a receiver while its group is closing.
++        if (isDestroying) {
++            stopForegroundForShutdown()
++            return START_NOT_STICKY
++        }
++
+         // An automation command may ask for the session without the screen; latch it before any
+         // branch below can reach a raise.
+@@ -4142,48 +4204,5 @@ class AapService : Service() {
+         // Handle stop before re-posting the notification to avoid a flash
+         if (intent?.action == ACTION_STOP_SERVICE) {
+-            AppLog.i("Stop action received. Broadcasting finish request to activities.")
+-            destroyIsUserStop = true
+-            sendBroadcast(Intent("com.andrerinas.openheadunit.ACTION_FINISH_ACTIVITIES").apply {
+-                setPackage(packageName)
+-            })
+-            stopForegroundForShutdown()
+-            // Asked before the disconnect, and the latch made before it too. The teardown that
+-            // gives the network back runs on serviceScope and suspends on the disconnect, and
+-            // onDestroy cancels that scope: a stopSelf() taken here killed it at the await and left
+-            // the group up for the next bring-up to meet as a busy create.
+-            val teardownDone = if (
+-                ServiceStopWaitPolicy.waitsForWirelessTeardown(
+-                    sessionConnected = commManager.isConnected,
+-                    wirelessLauncherActive = wifiLauncherManager.isActive,
+-                )
+-            ) CompletableDeferred<Unit>() else null
+-            exitTeardownDone = teardownDone
+-            if (commManager.isConnected) commManager.disconnect(sendByeBye = true)
+-            // Collection uses queued Main dispatch. Bind the waiter to the state just
+-            // published so an older queued terminal notification cannot finish this Stop.
+-            exitTeardownState = commManager.connectionState.value as? CommManager.ConnectionState.Disconnected
+-            selfLauncherManager.stop(wasConnected = false)
+-            if (teardownDone == null) {
+-                stopSelf()
+-            } else {
+-                serviceScope.launch {
+-                    val gaveItBack = withTimeoutOrNull(ServiceStopWaitPolicy.TEARDOWN_TIMEOUT_MS) {
+-                        teardownDone.await()
+-                    } != null
+-                    if (!gaveItBack) {
+-                        AppLog.w(
+-                            "AapService: the wireless teardown did not finish in " +
+-                                "${ServiceStopWaitPolicy.TEARDOWN_TIMEOUT_MS}ms, so the service stops " +
+-                                "anyway. A network left up here is what the next bring-up meets as a " +
+-                                "busy create."
+-                        )
+-                    }
+-                    if (exitTeardownDone === teardownDone) {
+-                        exitTeardownDone = null
+-                        exitTeardownState = null
+-                    }
+-                    stopSelf()
+-                }
+-            }
++            stopForUserExit()
+             return START_NOT_STICKY
+         }
+@@ -4625,4 +4644,14 @@ class AapService : Service() {
                  // observer in observeConnectionState() handles the rest — nothing to do here.
              }
 +            ACTION_DRIVE_CARPLAY_WIFI -> {
@@ -155,7 +333,7 @@ index f2f8a31..5985579 100644
 +            }
              ACTION_CHECK_USB             -> usbLauncherManager.checkOnRequest(
                  userRequested = intent?.getBooleanExtra(EXTRA_USER_REQUESTED, false) == true,
-@@ -5024,4 +5040,5 @@ class AapService : Service() {
+@@ -5024,4 +5053,5 @@ class AapService : Service() {
          const val ACTION_NATIVE_AA_PROMPT_DISMISSED = "com.andrerinas.openheadunit.ACTION_NATIVE_AA_PROMPT_DISMISSED"
          const val ACTION_NEARBY_CONNECT             = "com.andrerinas.openheadunit.ACTION_NEARBY_CONNECT"
 +        const val ACTION_DRIVE_CARPLAY_WIFI = "drive.dementre.CARPLAY_WIFI"
@@ -478,10 +656,68 @@ index d509594..a724ec8 100644
 +            is Iap2Control.Action.Incoming -> pending += { events.onStatus(action.frame) }
          }
      }
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayBluetoothIap2.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayBluetoothIap2.kt
+index 52fd5e4..62a1b00 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayBluetoothIap2.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayBluetoothIap2.kt
+@@ -36,4 +36,5 @@ class CarPlayBluetoothIap2(
+     @Volatile private var carPlayServer: BluetoothServerSocket? = null
+     @Volatile private var activeIap2Socket: BluetoothSocket? = null
++    private val dialing = mutableSetOf<BluetoothSocket>()
+     private val carPlayChannelSockets = ArrayList<BluetoothSocket>()
+
+@@ -74,6 +75,11 @@ class CarPlayBluetoothIap2(
+             AppLog.i("CarPlayWireless: initiating Bluetooth iAP2 to ${device.address}")
+             runCatching { adapter.cancelDiscovery() }
+-            sock = device.createRfcommSocketToServiceRecord(UUID_IAP2_DEVICE)
+-            sock.connect()
++            val pending = device.createRfcommSocketToServiceRecord(UUID_IAP2_DEVICE)
++            sock = pending
++            synchronized(dialing) {
++                if (closed.get()) { pending.close(); return false }
++                dialing += pending
++            }
++            try { pending.connect() } finally { synchronized(dialing) { dialing.remove(pending) } }
+             AppLog.i("CarPlayWireless: Bluetooth iAP2 connected to ${device.address}")
+             handOffIap2(sock)
+@@ -99,4 +105,8 @@ class CarPlayBluetoothIap2(
+         runCatching { carPlayServer?.close() }
+         carPlayServer = null
++        synchronized(dialing) {
++            dialing.forEach { runCatching { it.close() } }
++            dialing.clear()
++        }
+         dropActiveLink()
+         synchronized(carPlayChannelSockets) {
+@@ -126,5 +136,7 @@ class CarPlayBluetoothIap2(
+             } else {
+                 AppLog.i("CarPlayWireless: BT CarPlay channel accepted from ${remote?.address}")
+-                synchronized(carPlayChannelSockets) { carPlayChannelSockets += sock }
++                synchronized(carPlayChannelSockets) {
++                    if (closed.get()) runCatching { sock.close() } else carPlayChannelSockets += sock
++                }
+             }
+         }
+@@ -133,4 +145,5 @@ class CarPlayBluetoothIap2(
+     private fun handOffIap2(sock: BluetoothSocket) {
+         synchronized(this) {
++            if (closed.get()) { runCatching { sock.close() }; return }
+             activeIap2Socket?.let { runCatching { it.close() } }
+             activeIap2Socket = sock
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
-index d70d927..402f4d5 100644
+index d70d927..8a54725 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
 +++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
+@@ -6,7 +6,7 @@ import android.bluetooth.BluetoothDevice
+ import android.content.Context
+ import android.net.wifi.WifiManager
+-import android.net.wifi.p2p.WifiP2pManager
++import drive.receiver.CarPlayDirectGroup
+ import android.os.Build
+-import android.os.Looper
++import kotlinx.coroutines.Deferred
+ import android.os.SystemClock
+ import com.andrerinas.openheadunit.BuildConfig
 @@ -75,5 +75,5 @@ class CarPlayWirelessManager(
          File(CarPlayIdentityFile.privateDir(appContext), "carplay/airplay"),
      )
@@ -489,14 +725,151 @@ index d70d927..402f4d5 100644
 +    private val product = CarPlayNativeProduct("Dementre Drive", "DementreDrive1,1", "DementreX", BuildConfig.VERSION_NAME, "1.0")
      private val base64: (String) -> ByteArray = { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }
 
-@@ -235,5 +235,5 @@ class CarPlayWirelessManager(
-             airPlayPort = airPlay.start()
-             server = airPlay
+@@ -109,8 +109,7 @@ class CarPlayWirelessManager(
+     private var bluetooth: CarPlayBluetoothIap2? = null
+     private var multicastLock: WifiManager.MulticastLock? = null
+-    private var p2pManager: WifiP2pManager? = null
+-    private var p2pChannel: WifiP2pManager.Channel? = null
+-    @Volatile private var hotspotSsid: String? = null
+-    @Volatile private var hotspotPassphrase: String? = null
++    @Volatile private var directGroup: CarPlayDirectGroup? = null
++    private var directRelease: Deferred<Unit>? = null
++    private var retired = false
+     private var activeIap2Runner: WirelessIap2Runner? = null
+     private var airPlayPort: Int = 7000
+@@ -183,21 +182,27 @@ class CarPlayWirelessManager(
+
+     fun start(): Boolean {
+-        if (!running.compareAndSet(false, true)) {
+-            if (!isLive && !aaSessionLive()) nudgeReconnect()
+-            return true
++        val startedAt = synchronized(this) {
++            if (retired) return false
++            if (!running.compareAndSet(false, true)) {
++                if (!isLive && !aaSessionLive()) nudgeReconnect()
++                return true
++            }
++            stoppedByUser = false
++            generation.get()
+         }
+         val signer = CarPlayIdentityFile.signer(appContext, base64)
+         if (signer == null) {
+             AppLog.i("CarPlayWireless: not started (no MFi identity configured)")
+-            running.set(false)
++            synchronized(this) { if (generation.get() == startedAt) running.set(false) }
+             return false
+         }
+-        stoppedByUser = false
+-        val startedAt = generation.get()
+         val config = link()
+-        activeConfig = config
++        synchronized(this) {
++            if (generation.get() != startedAt) return false
++            activeConfig = config
++        }
+         val wifi = if (config.link == CarPlayWirelessLink.WIFI_DIRECT) {
+-            startLocalHotspotIfSupported()
+-            waitForWifiNetwork().also { if (it == null) stopLocalHotspot() }
++            startLocalHotspotIfSupported(startedAt)
++            waitForWifiNetwork(startedAt)
+         } else {
+             waitForNamedNetwork(config)
+@@ -209,5 +214,5 @@ class CarPlayWirelessManager(
+         if (wifi == null) {
+             AppLog.w("CarPlayWireless: not started (no active Wi-Fi/AP IPv4 address, link ${config.link})")
+-            running.set(false)
++            synchronized(this) { if (generation.get() == startedAt) stopAll() }
+             return false
+         }
+@@ -229,13 +234,17 @@ class CarPlayWirelessManager(
+                 video = video,
+                 audio = audio,
+-                listener = WirelessAirPlayEvents(),
++                listener = WirelessAirPlayEvents(startedAt),
+                 elapsed = clock,
+                 acceptsPeer = { peer -> !peer.isLoopbackAddress },
+             )
+-            airPlayPort = airPlay.start()
+-            server = airPlay
 -            AppLog.i("CarPlayWireless: AirPlay listening on port $airPlayPort (wifi=${wifi.ipv4.hostAddress}, ssid='${wifi.ssid}', wpa=${wifi.passphrase != null}, ch=${wifi.channel}, id=$macText, realBtMac=$hasRealBtMac)")
++            val port = airPlay.start()
++            synchronized(this) {
++                if (generation.get() != startedAt) { airPlay.close(); return false }
++                airPlayPort = port
++                server = airPlay
++                acquireMulticastLock()
++            }
 +            AppLog.i("CarPlayWireless: AirPlay listening on port $airPlayPort (wifi=${wifi.ipv4.hostAddress}, ssid='${wifi.ssid}', wpa=${wifi.passphrase != null}, ch=${wifi.channel}, realBtMac=$hasRealBtMac)")
 
-             acquireMulticastLock()
-@@ -385,4 +385,7 @@ class CarPlayWirelessManager(
+-            acquireMulticastLock()
+             val responder = CarPlayMdnsResponder(
+                 config = CarPlayMdnsResponder.Config(
+@@ -253,5 +262,8 @@ class CarPlayWirelessManager(
+             )
+             responder.start()
+-            mdns = responder
++            synchronized(this) {
++                if (generation.get() != startedAt) { responder.close(); return false }
++                mdns = responder
++            }
+
+             val adapter = BluetoothAdapter.getDefaultAdapter()
+@@ -259,12 +271,18 @@ class CarPlayWirelessManager(
+                 val bt = CarPlayBluetoothIap2(
+                     adapter = adapter,
+-                    isBusy = { isLive || aaSessionLive() || isDeferred() },
++                    isBusy = { generation.get() != startedAt || isLive || aaSessionLive() || isDeferred() },
+                     onIap2Connected = { device, stream ->
+-                        onBluetoothIap2Connected(device, stream, signer, btMacBytes, hasRealBtMac, macText, identity.pairingId, publicKeyHex)
++                        synchronized(this) {
++                            if (generation.get() != startedAt) runCatching { stream.close() }
++                            else onBluetoothIap2Connected(device, stream, signer, btMacBytes, hasRealBtMac, macText, identity.pairingId, publicKeyHex)
++                        }
+                     },
+                 )
+                 if (bt.start()) {
+-                    bluetooth = bt
+-                    startBondedProbe(adapter, bt)
++                    synchronized(this) {
++                        if (generation.get() != startedAt) { bt.close(); return false }
++                        bluetooth = bt
++                        startBondedProbe(adapter, bt)
++                    }
+                 }
+             } else {
+@@ -274,5 +292,5 @@ class CarPlayWirelessManager(
+         } catch (e: Exception) {
+             AppLog.e("CarPlayWireless: start failed (${e.javaClass.simpleName}: ${e.message})", e)
+-            stopAll()
++            synchronized(this) { if (generation.get() == startedAt) stopAll() }
+             false
+         }
+@@ -323,5 +341,15 @@ class CarPlayWirelessManager(
+     }
+
+-    fun stopAll() {
++    /** Permanent stop for this service instance. A late worker cannot start another listener. */
++    @Synchronized fun shutdown(): Deferred<Unit>? {
++        if (!retired) {
++            retired = true
++            stoppedByUser = true
++            stopAll()
++        }
++        return directRelease
++    }
++
++    @Synchronized fun stopAll() {
+         generation.incrementAndGet()
+         running.set(false)
+@@ -335,5 +363,6 @@ class CarPlayWirelessManager(
+         runCatching { server?.close() }
+         server = null
+-        stopLocalHotspot()
++        directGroup?.let { directRelease = it.stop() }
++        directGroup = null
+         releaseMulticastLock()
+     }
+@@ -385,4 +414,7 @@ class CarPlayWirelessManager(
              airPlayPort = airPlayPort,
              wifi = wifi,
 +            phoneStatus = { sender, frame ->
@@ -504,26 +877,154 @@ index d70d927..402f4d5 100644
 +            },
              clock = clock,
          )
-@@ -421,4 +424,5 @@ class CarPlayWirelessManager(
+@@ -391,7 +423,8 @@ class CarPlayWirelessManager(
+     }
+
+-    private inner class WirelessAirPlayEvents : AirPlayServer.Listener {
++    private inner class WirelessAirPlayEvents(private val startedAt: Int) : AirPlayServer.Listener {
+         override fun onControlConnectionAccepted(peer: String): Boolean {
+             synchronized(sessionLock) {
++                if (generation.get() != startedAt) return false
+                 if (sessionActive) return true
+                 if (aaSessionLive() || isDeferred() || !gate.begin("wireless $peer", aaSessionLive())) {
+@@ -412,5 +445,5 @@ class CarPlayWirelessManager(
+         override fun onControlConnection(peer: String) {
+             AppLog.i("CarPlayWireless: AirPlay control connection from $peer")
+-            onRaiseScreen()
++            if (generation.get() == startedAt) onRaiseScreen()
+         }
+
+@@ -421,4 +454,5 @@ class CarPlayWirelessManager(
          override fun onStreaming() {
              AppLog.i("CarPlayWireless: streaming live!")
 +            activeIap2Runner?.subscribeStatus?.set(true)
              phaseFlow.value = Phase.Streaming
          }
-@@ -729,4 +733,5 @@ class CarPlayWirelessManager(
+@@ -453,88 +487,25 @@ class CarPlayWirelessManager(
+         if (current != null && !current.passphrase.isNullOrEmpty()) return
+         AppLog.i("CarPlayWireless: Wi-Fi Direct AP missing (current ssid='${current?.ssid ?: "none"}', wpa=${current?.passphrase != null}); recreating group before dialing")
+-        hotspotSsid = null
+-        hotspotPassphrase = null
+-        startLocalHotspotIfSupported()
+-        waitForWifiNetwork()
++        val startedAt = generation.get()
++        startLocalHotspotIfSupported(startedAt)
++        waitForWifiNetwork(startedAt)
+     }
+
+-    @SuppressLint("MissingPermission")
+-    private fun startLocalHotspotIfSupported() {
+-        hotspotSsid = null
+-        hotspotPassphrase = null
+-        val mgr = appContext.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager ?: return
+-        val ch = mgr.initialize(appContext, Looper.getMainLooper(), null) ?: return
+-        p2pManager = mgr
+-        p2pChannel = ch
+-
+-        val latch = java.util.concurrent.CountDownLatch(1)
+-        fun readGroup() {
+-            mgr.requestGroupInfo(ch) { group ->
+-                if (group != null && !group.networkName.isNullOrEmpty()) {
+-                    hotspotSsid = group.networkName
+-                    hotspotPassphrase = group.passphrase
+-                    AppLog.i("CarPlayWireless: Wi-Fi Direct AP ready (ssid='${hotspotSsid}', hasPass=${!hotspotPassphrase.isNullOrEmpty()})")
+-                }
+-                latch.countDown()
+-            }
+-        }
++    private fun startLocalHotspotIfSupported(startedAt: Int) {
+         try {
+-            // Check if a P2P group already exists, otherwise create a fresh Group Owner AP.
+-            mgr.requestGroupInfo(ch) { existing ->
+-                if (existing != null && !existing.networkName.isNullOrEmpty()) {
+-                    hotspotSsid = existing.networkName
+-                    hotspotPassphrase = existing.passphrase
+-                    AppLog.i("CarPlayWireless: reusing Wi-Fi Direct AP (ssid='${hotspotSsid}')")
+-                    latch.countDown()
+-                } else {
+-                    mgr.createGroup(
+-                        ch,
+-                        object : WifiP2pManager.ActionListener {
+-                            override fun onSuccess() {
+-                                Thread({
+-                                    repeat(12) {
+-                                        if (!hotspotSsid.isNullOrEmpty()) return@Thread
+-                                        try { Thread.sleep(250) } catch (_: InterruptedException) { return@Thread }
+-                                        mgr.requestGroupInfo(ch) { g ->
+-                                            if (g != null && !g.networkName.isNullOrEmpty()) {
+-                                                hotspotSsid = g.networkName
+-                                                hotspotPassphrase = g.passphrase
+-                                                AppLog.i("CarPlayWireless: Wi-Fi Direct AP created (ssid='${hotspotSsid}', hasPass=${!hotspotPassphrase.isNullOrEmpty()})")
+-                                                latch.countDown()
+-                                            }
+-                                        }
+-                                    }
+-                                    latch.countDown()
+-                                }, "carplay-p2p-wait").apply { isDaemon = true; start() }
+-                            }
+-
+-                            override fun onFailure(reason: Int) {
+-                                AppLog.w("CarPlayWireless: Wi-Fi Direct createGroup failed (reason=$reason); checking existing group")
+-                                readGroup()
+-                            }
+-                        },
+-                    )
+-                }
++            val group = synchronized(this) {
++                if (!running.get() || generation.get() != startedAt) return
++                directGroup ?: CarPlayDirectGroup.open(appContext)?.also { directGroup = it } ?: return
+             }
+-            latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
++            group.start()
++            group.awaitReady()
+         } catch (e: Exception) {
+-            AppLog.w("CarPlayWireless: Wi-Fi Direct unavailable (${e.javaClass.simpleName}: ${e.message})")
+-        }
+-    }
+-
+-    private fun stopLocalHotspot() {
+-        val mgr = p2pManager
+-        val ch = p2pChannel
+-        p2pManager = null
+-        p2pChannel = null
+-        if (mgr != null && ch != null) {
+-            runCatching { mgr.removeGroup(ch, null) }
++            AppLog.w("CarPlayWireless: Wi-Fi Direct unavailable (${e.javaClass.simpleName})")
+         }
+-        hotspotSsid = null
+-        hotspotPassphrase = null
+     }
+
+-    private fun waitForWifiNetwork(): WifiNetworkInfo? {
++    private fun waitForWifiNetwork(startedAt: Int): WifiNetworkInfo? {
+         repeat(15) {
++            if (!running.get() || generation.get() != startedAt) return null
+             resolveWifiNetwork()?.let { return it }
+             try { Thread.sleep(300) } catch (_: InterruptedException) { return null }
+@@ -600,6 +571,7 @@ class CarPlayWirelessManager(
+     private fun resolveWifiNetwork(): WifiNetworkInfo? {
+         val ifaces = runCatching { NetworkInterface.getNetworkInterfaces()?.toList() }.getOrNull() ?: return null
+-        val apSsid = hotspotSsid
+-        val apPass = hotspotPassphrase
++        val group = directGroup?.network
++        val apSsid = group?.name
++        val apPass = group?.passphrase
+         val candidates = ifaces.filter { iface ->
+             runCatching { iface.isUp && !iface.isLoopback && !iface.isVirtual }.getOrDefault(false)
+@@ -729,4 +701,5 @@ class CarPlayWirelessManager(
          private val airPlayPort: Int,
          private val wifi: WifiNetworkInfo,
 +        private val phoneStatus: (WirelessIap2Runner, Iap2Frame) -> Unit,
          private val clock: () -> Long,
      ) {
-@@ -739,4 +744,6 @@ class CarPlayWirelessManager(
+@@ -739,4 +712,6 @@ class CarPlayWirelessManager(
          private var wifiInfoSent = 0
          private var startSent = false
 +        val subscribeStatus = AtomicBoolean(false)
 +        private var identified = false
 
          fun start() {
-@@ -766,4 +773,10 @@ class CarPlayWirelessManager(
+@@ -766,4 +741,10 @@ class CarPlayWirelessManager(
                      link.advanceTime(now)
                      drain()
 +                    if (identified && subscribeStatus.getAndSet(false)) {
@@ -534,7 +1035,7 @@ index d70d927..402f4d5 100644
 +                    }
                      flush()
                  }
-@@ -824,5 +837,7 @@ class CarPlayWirelessManager(
+@@ -824,5 +805,7 @@ class CarPlayWirelessManager(
                  }
                  Iap2Messages.START_IDENTIFICATION -> sendFrame(buildWirelessIdentification())
 -                Iap2Messages.IDENTIFICATION_ACCEPTED -> AppLog.i("CarPlayWireless: BT iAP2 identification accepted")
