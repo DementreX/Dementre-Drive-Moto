@@ -45,18 +45,25 @@ internal suspend fun checkOutput(audio: AudioManager, port: HeadsetPort): String
     }
 }
 
-@SuppressLint("MissingPermission") // Called only after the user grants RECORD_AUDIO.
+// The diagnostic and the real call must never compete for the same SCO route.
+internal val voiceLock = kotlinx.coroutines.sync.Mutex()
+
+@SuppressLint("MissingPermission")
 @Suppress("DEPRECATION")
-internal suspend fun checkMicrophone(audio: AudioManager, port: HeadsetPort): String {
+internal suspend fun <T> withVoiceRoute(
+    audio: AudioManager, port: HeadsetPort, rate: Int, duringCall: Boolean,
+    block: suspend (AudioRecord, AudioDeviceInfo, AudioDeviceInfo) -> T,
+): T {
     val voiceRoutes = if (Build.VERSION.SDK_INT >= 31) audio.availableCommunicationDevices
         else audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
     if (port.profile == Profile.Stereo || voiceRoutes.none { it.matches(port) }) unavailable()
-    if (audio.mode != AudioManager.MODE_NORMAL) throw IOException("Завершите разговор или голосовой сеанс и повторите проверку")
+    if (audio.mode != AudioManager.MODE_NORMAL && !(duringCall && audio.mode == AudioManager.MODE_IN_COMMUNICATION)) throw IOException("Завершите разговор или голосовой сеанс и повторите проверку")
     var selectedCommunicationDevice = false
     var startedSco = false
     val oldMode = audio.mode
     try {
-        audio.mode = AudioManager.MODE_IN_COMMUNICATION
+        if (oldMode == AudioManager.MODE_NORMAL) audio.mode = AudioManager.MODE_IN_COMMUNICATION
+        val output = voiceRoutes.first { it.matches(port) }
         if (Build.VERSION.SDK_INT >= 31) {
             val candidates = audio.availableCommunicationDevices.filter { bluetoothProfile(it.type) == port.profile }
             val paired = candidates.firstOrNull { it.id == port.id } ?: if (port.address == null) candidates.singleOrNull()
@@ -85,7 +92,6 @@ internal suspend fun checkMicrophone(audio: AudioManager, port: HeadsetPort): St
             delay(50)
             input = pairedInput()
         }
-        val rate = 16000
         val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minimum <= 0) throw IOException("Формат микрофона не поддерживается")
         val recorder = AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
@@ -100,22 +106,7 @@ internal suspend fun checkMicrophone(audio: AudioManager, port: HeadsetPort): St
                 if (SystemClock.elapsedRealtime() >= until) unavailable()
                 delay(50)
             }
-            val buffer = ShortArray(1024)
-            var peak = 0
-            var received = 0
-            val end = SystemClock.elapsedRealtime() + 2500
-            while (SystemClock.elapsedRealtime() < end) {
-                if (recorder.routedDevice?.id != input.id) unavailable()
-                val count = recorder.read(buffer, 0, buffer.size, AudioRecord.READ_NON_BLOCKING)
-                if (count < 0) throw IOException("Ошибка чтения микрофона")
-                for (i in 0 until count) peak = maxOf(peak, abs(buffer[i].toInt()))
-                received += count
-                delay(25)
-            }
-            if (recorder.routedDevice?.id != input.id) unavailable()
-            if (received == 0) throw IOException("Микрофон не передал данные")
-            return if (peak == 0) "Микрофон ${port.label} передал тишину. Проверьте отключение микрофона."
-            else "Микрофон ${port.label}: есть сигнал, пик ${(20 * log10(peak / 32768.0)).roundToInt()} дБFS"
+            return block(recorder, input, output)
         } finally {
             recorder.release()
         }
@@ -127,7 +118,27 @@ internal suspend fun checkMicrophone(audio: AudioManager, port: HeadsetPort): St
                 audio.stopBluetoothSco()
             }
         } finally {
-            if (audio.mode == AudioManager.MODE_IN_COMMUNICATION) audio.mode = oldMode
+            if (oldMode == AudioManager.MODE_NORMAL && audio.mode == AudioManager.MODE_IN_COMMUNICATION) audio.mode = oldMode
         }
     }
 }
+
+internal suspend fun checkMicrophone(audio: AudioManager, port: HeadsetPort): String =
+    withVoiceRoute(audio, port, 16000, false) { recorder, input, _ ->
+        val buffer = ShortArray(1024)
+        var peak = 0
+        var received = 0
+        val end = SystemClock.elapsedRealtime() + 2500
+        while (SystemClock.elapsedRealtime() < end) {
+            if (recorder.routedDevice?.id != input.id) unavailable()
+            val count = recorder.read(buffer, 0, buffer.size, AudioRecord.READ_NON_BLOCKING)
+            if (count < 0) throw IOException("Ошибка чтения микрофона")
+            for (i in 0 until count) peak = maxOf(peak, abs(buffer[i].toInt()))
+            received += count
+            delay(25)
+        }
+        if (recorder.routedDevice?.id != input.id) unavailable()
+        if (received == 0) throw IOException("Микрофон не передал данные")
+        if (peak == 0) "Микрофон ${port.label} передал тишину. Проверьте отключение микрофона."
+        else "Микрофон ${port.label}: есть сигнал, пик ${(20 * log10(peak / 32768.0)).roundToInt()} дБFS"
+    }

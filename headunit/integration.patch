@@ -207,8 +207,153 @@ index a5262e7..02fd150 100644
 +            product = CarPlayNativeProduct("Dementre Drive", "DementreDrive1,1", "DementreX", BuildConfig.VERSION_NAME, "1.0"),
              displaySize = { metrics.widthPixels to metrics.heightPixels },
              densityDpi = { metrics.densityDpi },
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeManager.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeManager.kt
+index 8364caa..3e101bd 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeManager.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeManager.kt
+@@ -558,4 +558,7 @@ class CarPlayNativeManager(
+
+     private inner class Iap2Events(private val owner: Session) : Iap2Pump.Events {
++        override fun onStatus(frame: com.andrerinas.openheadunit.connection.carplaynative.iap2.Iap2Frame) {
++            if (session === owner) owner.airplay?.onPhoneStatus(frame)
++        }
+         override fun onIdentified() = owner.post(Event.IdentificationAccepted)
+         override fun onAuthenticated() = owner.post(Event.Authenticated)
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayServer.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayServer.kt
+index a70a5b1..c3f0ba6 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayServer.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayServer.kt
+@@ -106,6 +106,13 @@ class AirPlayServer(
+
+     /** Sends an arbitrary HID report (media, telephony, knob) on the event channel. */
+-    fun sendHidReport(uid: Long, report: ByteArray): Boolean =
+-        current?.send(AirPlayCommands.hidSendReport(uid, report)) == true
++    fun onPhoneStatus(frame: com.andrerinas.openheadunit.connection.carplaynative.iap2.Iap2Frame) {
++        current?.takeIf { it.eventReady }?.phone?.status(frame)
++    }
++
++    fun sendHidReport(uid: Long, report: ByteArray): Boolean {
++        val link = current ?: return false
++        link.phone.beforeHid(uid, report)?.let { if (!link.send(it)) return false }
++        return link.send(AirPlayCommands.hidSendReport(uid, report))
++    }
+
+     /** Asks the phone for a key frame of the main screen, at most once a second. [reason] goes to the log. */
+@@ -170,4 +177,5 @@ class AirPlayServer(
+     private inner class Connection(private val socket: AirPlayTcpStream, val peer: InetAddress, private val number: Int) {
+         private val own = Resources()
++        val phone = own.track(drive.receiver.CarPlayPhone())
+         private val isClosed = AtomicBoolean(false)
+         private val pairSetup = PairSetup(identity, pairings)
+@@ -309,5 +317,7 @@ class AirPlayServer(
+             Route.Teardown -> teardown(request)
+             Route.Command -> {
+-                val type = (decode(request.body) as? PlistValue.Dict)?.get("type")?.asText
++                val message = decode(request.body) as? PlistValue.Dict
++                phone.command(message)
++                val type = message?.get("type")?.asText
+                 if (type != null) AppLog.d("CarPlayNative: phone command $type")
+                 if (type == "requestUI") {
+@@ -487,5 +497,11 @@ class AirPlayServer(
+                 StreamKeys.dataStream(shared, id), sockets, peer, stream.type, stream.audioType, format, channel, formats, audio, group,
+             )
+-            val (data, control) = receiver.listen()
++            val (data, control) = receiver.listen { socket ->
++                if (stream.type == 100 && stream.audioType.equals("telephony", true)) {
++                    val voice = phone.open(stream, shared) { bytes, port -> socket.send(bytes, bytes.size, peer, port) }
++                    group.track(Closeable { phone.endStream() })
++                    voice
++                } else null
++            }
+             return SetupNegotiation.audioEntry(stream, data, control)
+         }
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayStreams.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayStreams.kt
+index 430f957..dfb33a2 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayStreams.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/AirPlayStreams.kt
+@@ -179,13 +179,14 @@ internal class AudioReceiver(
+
+     /** The data port and the control port. */
+-    fun listen(): Pair<Int, Int> {
++    fun listen(openVoice: (AirPlayUdpEndpoint) -> drive.receiver.CarPlayPhone.Voice?): Pair<Int, Int> {
+         val data = resources.track(sockets.bindUdp(port = 0, receiveBufferBytes = RECEIVE_BUFFER_BYTES))
+         val control = resources.track(sockets.bindUdp(port = 0, receiveBufferBytes = RECEIVE_BUFFER_BYTES))
+-        resources.spawn("carplay-audio") { receive(data) }
++        val voice = openVoice(data)
++        resources.spawn("carplay-audio") { receive(data, voice) }
+         resources.spawn("carplay-audio-control") { drain(control) }
+         return data.localPort to control.localPort
+     }
+
+-    private fun receive(socket: AirPlayUdpEndpoint) {
++    private fun receive(socket: AirPlayUdpEndpoint, voice: drive.receiver.CarPlayPhone.Voice?) {
+         val sinkFormat = format.sinkFormat
+         val buffer = ByteArray(DATAGRAM_BYTES)
+@@ -200,4 +201,9 @@ internal class AudioReceiver(
+             when (opened) {
+                 is AudioPacketOpener.Result.Opened -> {
++                    if (voice != null) {
++                        AudioPacketOpener.swapS16InPlace(opened.payload)
++                        voice.play(opened.payload)
++                        continue
++                    }
+                     if (formats.needsConfigure(channel, sinkFormat)) {
+                         val codecTag = if (sinkFormat.isAac) " AAC" else ""
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
+index ef988dd..3eda111 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
+@@ -249,5 +249,5 @@ object InfoPlist {
+                 listOf(
+                     entry(102, "media", 0xC0_0000L, null),
+-                    entry(100, "telephony", 0x0C00_0054L, 0x0C00_0054L),
++                    entry(100, "telephony", 0x54L, 0x54L),
+                     entry(100, "speechRecognition", 0x0C00_0054L, 0x0C00_0054L),
+                     entry(100, "default", 0x1_0C00_0000L, 0x0C00_0000L),
+@@ -270,5 +270,5 @@ object InfoPlist {
+             entry(100, "alert", pcm or opus, null),
+             entry(100, "media", pcmMedia, null),
+-            entry(100, "telephony", pcmMono or opus, pcmMono or opus),
++            entry(100, "telephony", 0x54L, 0x54L),
+             entry(100, "speechRecognition", pcmMono or opus, pcmMono or opus),
+             entry(101, "default", pcm or opus, null),
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/SetupNegotiation.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/SetupNegotiation.kt
+index 185008f..647868d 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/SetupNegotiation.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/SetupNegotiation.kt
+@@ -35,4 +35,6 @@ object SetupNegotiation {
+             val rawConnectionId: PlistValue,
+             val latencyMs: Int,
++            val peerPort: Int = 0,
++            val framesPerPacket: Int = 0,
+         ) : Stream()
+
+@@ -110,4 +112,6 @@ object SetupNegotiation {
+                 connectionId = StreamKeys.connectionIdText(connection),
+                 rawConnectionId = connection ?: PlistValue.Integer(0),
++                peerPort = port(dict["dataPort"]),
++                framesPerPacket = dict["framesPerPacket"]?.asLong?.takeIf { it in 1..640 }?.toInt() ?: 0,
+                 latencyMs = (dict["audioLatencyMs"]?.asLong ?: 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+             )
+diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/iap2/Iap2Pump.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/iap2/Iap2Pump.kt
+index d509594..a724ec8 100644
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/iap2/Iap2Pump.kt
++++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/iap2/Iap2Pump.kt
+@@ -19,4 +19,5 @@ class Iap2Pump(
+ ) {
+     interface Events {
++        fun onStatus(frame: Iap2Frame) {}
+         fun onIdentified()
+         fun onAuthenticated()
+@@ -134,5 +135,5 @@ class Iap2Pump(
+             is Iap2Control.Action.StartSent -> pending += { events.onStartSent(action.count) }
+             Iap2Control.Action.Ready -> pending += { events.onAuthenticated() }
+-            is Iap2Control.Action.Incoming -> Unit
++            is Iap2Control.Action.Incoming -> pending += { events.onStatus(action.frame) }
+         }
+     }
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
-index d70d927..a3fbc3a 100644
+index d70d927..402f4d5 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
 +++ b/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
 @@ -75,5 +75,5 @@ class CarPlayWirelessManager(
@@ -225,6 +370,53 @@ index d70d927..a3fbc3a 100644
 +            AppLog.i("CarPlayWireless: AirPlay listening on port $airPlayPort (wifi=${wifi.ipv4.hostAddress}, ssid='${wifi.ssid}', wpa=${wifi.passphrase != null}, ch=${wifi.channel}, realBtMac=$hasRealBtMac)")
 
              acquireMulticastLock()
+@@ -385,4 +385,7 @@ class CarPlayWirelessManager(
+             airPlayPort = airPlayPort,
+             wifi = wifi,
++            phoneStatus = { sender, frame ->
++                if (sender === activeIap2Runner && isLive) server?.onPhoneStatus(frame)
++            },
+             clock = clock,
+         )
+@@ -421,4 +424,5 @@ class CarPlayWirelessManager(
+         override fun onStreaming() {
+             AppLog.i("CarPlayWireless: streaming live!")
++            activeIap2Runner?.subscribeStatus?.set(true)
+             phaseFlow.value = Phase.Streaming
+         }
+@@ -729,4 +733,5 @@ class CarPlayWirelessManager(
+         private val airPlayPort: Int,
+         private val wifi: WifiNetworkInfo,
++        private val phoneStatus: (WirelessIap2Runner, Iap2Frame) -> Unit,
+         private val clock: () -> Long,
+     ) {
+@@ -739,4 +744,6 @@ class CarPlayWirelessManager(
+         private var wifiInfoSent = 0
+         private var startSent = false
++        val subscribeStatus = AtomicBoolean(false)
++        private var identified = false
+
+         fun start() {
+@@ -766,4 +773,10 @@ class CarPlayWirelessManager(
+                     link.advanceTime(now)
+                     drain()
++                    if (identified && subscribeStatus.getAndSet(false)) {
++                        if (Iap2Messages.START_CALL_STATE !in omitted && Iap2Messages.CALL_STATE_UPDATE !in omitted)
++                            sendFrame(Iap2Csm.build(Iap2Messages.START_CALL_STATE) { void(2) })
++                        if (Iap2Messages.START_NOW_PLAYING !in omitted && Iap2Messages.NOW_PLAYING_UPDATE !in omitted)
++                            sendFrame(Iap2Csm.build(Iap2Messages.START_NOW_PLAYING) { group(1) { void(0) } })
++                    }
+                     flush()
+                 }
+@@ -824,5 +837,7 @@ class CarPlayWirelessManager(
+                 }
+                 Iap2Messages.START_IDENTIFICATION -> sendFrame(buildWirelessIdentification())
+-                Iap2Messages.IDENTIFICATION_ACCEPTED -> AppLog.i("CarPlayWireless: BT iAP2 identification accepted")
++                Iap2Messages.IDENTIFICATION_ACCEPTED -> identified = true
++                Iap2Messages.CALL_STATE_UPDATE, Iap2Messages.NOW_PLAYING_UPDATE ->
++                    if (identified && !stopped.get()) phoneStatus(this, frame)
+                 Iap2Messages.IDENTIFICATION_REJECTED -> {
+                     val rej = runCatching { Iap2Messages.rejection(frame) }.getOrNull()
 diff --git a/app/src/main/java/com/andrerinas/openheadunit/decoder/audio/PcmOutput.kt b/app/src/main/java/com/andrerinas/openheadunit/decoder/audio/PcmOutput.kt
 index a18b327..215174e 100644
 --- a/app/src/main/java/com/andrerinas/openheadunit/decoder/audio/PcmOutput.kt

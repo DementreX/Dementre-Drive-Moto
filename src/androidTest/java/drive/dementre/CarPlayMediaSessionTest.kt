@@ -11,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import drive.receiver.CarPlayMediaCallback
 import drive.receiver.CarPlayMediaControls
 import drive.receiver.CarPlayMediaControls.Link
+import drive.receiver.CarPlayPhone
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -20,6 +21,29 @@ import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class CarPlayMediaSessionTest {
+    @Test fun headsetHookAnswersAndEndsOnlyTheCurrentCall() {
+        val reports = mutableListOf<Pair<Long, Int>>()
+        val link = Link(true, 1) { uid, bytes -> reports.add(uid to bytes.single().toInt()) }
+        var call: CarPlayPhone.Call? = CarPlayPhone.Call(100, false)
+        val controls = CarPlayMediaControls({ link }, call = { call })
+        fun press() {
+            val key = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HEADSETHOOK)
+            assertTrue(controls.button(key, fromSession = true))
+            assertTrue(controls.button(KeyEvent.changeAction(key, KeyEvent.ACTION_UP), fromSession = true))
+        }
+        val incoming = requireNotNull(call)
+        press()
+        call = incoming.copy(active = true)
+        SystemClock.sleep(480)
+        assertFalse(controls.phoneButton(incoming, KeyEvent.KEYCODE_CALL))
+        press()
+        call = null
+        press()
+        val tel = 0x2a2a2a2dL
+        val media = tel - 1
+        assertEquals(listOf(tel to 1, tel to 0, tel to 3, tel to 0, media to 3, media to 0), reports)
+    }
+
     @Test fun androidTransportAndMediaButtonsReachOnlyTheCurrentCarPlaySession() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -52,6 +76,16 @@ class CarPlayMediaSessionTest {
             val transport = controller.transportControls
             transport.pause()
             expect(2)
+            instrumentation.waitForIdleSync()
+            assertEquals(PlaybackState.STATE_PAUSED, controller.playbackState?.state)
+            // Buffered audio must not undo the pause before the headset is pressed again.
+            controls.noteAudio()
+            SystemClock.sleep(350)
+            assertEquals(PlaybackState.STATE_PAUSED, controller.playbackState?.state)
+            controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+            expect(1)
+            transport.pause()
+            expect(2)
             transport.play()
             expect(1)
             transport.skipToNext()
@@ -69,7 +103,7 @@ class CarPlayMediaSessionTest {
             controller.dispatchMediaButtonEvent(KeyEvent.changeAction(next, KeyEvent.ACTION_UP))
             instrumentation.runOnMainSync { controls.button(next) }
             controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
-            expect(3)
+            expect(1)
             controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HEADSETHOOK))
             expect(3)
             assertTrue(fallback.isEmpty())

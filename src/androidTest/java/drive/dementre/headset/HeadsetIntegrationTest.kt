@@ -28,6 +28,8 @@ class HeadsetIntegrationTest {
         val device = UiDevice.getInstance(instrumentation)
         panel.onNodeWithText("Bluetooth-гарнитуры").performScrollTo().performClick()
         panel.onNodeWithText("Голосовая связь").performScrollTo().assertIsDisplayed()
+        panel.onNodeWithText("Включить звонки CarPlay").performScrollTo().assertIsNotEnabled()
+        assertFalse(CarPlayVoice.enabled(context))
         assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.RECORD_AUDIO))
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT))

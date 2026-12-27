@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import com.andrerinas.openheadunit.aap.AapService
+import drive.receiver.CarPlayPhone
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -40,13 +41,42 @@ private fun HeadsetControls(visible: Boolean, audio: AudioManager) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("headset-routes", Context.MODE_PRIVATE) }
     var mediaKey by remember { mutableStateOf(prefs.getString("media", null) ?: ProjectionRouteBinding.transientMedia) }
-    var voiceKey by remember { mutableStateOf(prefs.getString("voice", null)) }
+    var voiceKey by remember { mutableStateOf(prefs.getString("voice", null) ?: CarPlayVoice.transientVoice) }
+    var calls by remember { mutableStateOf(CarPlayVoice.enabled(context)) }
+    val call by CarPlayPhone.call.collectAsState()
+    val voiceStatus by CarPlayVoice.status.collectAsState()
     var media by remember { mutableStateOf(emptyList<HeadsetPort>()) }
     var voice by remember { mutableStateOf(emptyList<HeadsetPort>()) }
     var check by remember { mutableStateOf<Check?>(null) }
     var result by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
     var canReadNames by remember { mutableStateOf(false) }
+    fun enableCalls(enabled: Boolean) {
+        if (enabled) {
+            val selected = selectedPort(voice, voiceKey)
+            if (selected == null) {
+                result = "Выберите голосовой профиль гарнитуры"
+                return
+            }
+            voiceKey = selected.key
+            CarPlayVoice.transientVoice = selected.key.takeIf { selected.address == null }
+            prefs.edit().putString("voice", selected.key.takeIf { selected.address != null }).apply()
+        }
+        prefs.edit().putBoolean(CarPlayVoice.ENABLED, enabled).apply()
+        calls = enabled
+        if (!enabled) {
+            CarPlayVoice.stop()
+            HeadsetConnectionService.clear()
+        }
+        result = ""
+    }
+    val callPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refresh++
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+            (Build.VERSION.SDK_INT < 31 || context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
+                PackageManager.PERMISSION_GRANTED)) enableCalls(true)
+        else result = "Для звонков разрешите доступ к микрофону и Bluetooth"
+    }
     val namesPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         refresh++
         if (!allowed) result = "Android скрыл Bluetooth-имена. Выбор по аудиомаршруту остаётся доступен."
@@ -92,7 +122,8 @@ private fun HeadsetControls(visible: Boolean, audio: AudioManager) {
         try {
             result = withContext(Dispatchers.IO) {
                 checkLock.withLock {
-                    if (active.microphone) checkMicrophone(audio, active.port) else checkOutput(audio, active.port)
+                    if (active.microphone) voiceLock.withLock { checkMicrophone(audio, active.port) }
+                    else checkOutput(audio, active.port)
                 }
             }
         } catch (e: CancellationException) {
@@ -115,6 +146,8 @@ private fun HeadsetControls(visible: Boolean, audio: AudioManager) {
             Text("Для проверки кнопок запустите музыку в CarPlay и нажмите кнопку гарнитуры.")
         } else {
             val name = when (command.key) {
+                KeyEvent.KEYCODE_CALL -> "Ответить"
+                KeyEvent.KEYCODE_ENDCALL -> "Завершить вызов"
                 KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> "Пауза"
                 KeyEvent.KEYCODE_MEDIA_PLAY -> "Воспроизведение"
                 KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> "Следующий трек"
@@ -139,7 +172,10 @@ private fun HeadsetControls(visible: Boolean, audio: AudioManager) {
         if (pref == "media") {
             mediaKey = port.key
             ProjectionRouteBinding.transientMedia = port.key.takeIf { port.address == null }
-        } else voiceKey = port.key
+        } else {
+            voiceKey = port.key
+            CarPlayVoice.transientVoice = port.key.takeIf { port.address == null }
+        }
         prefs.edit().putString(pref, port.key.takeIf { port.address != null }).apply {
             if (pref == "media") putLong("mediaChange", System.nanoTime())
         }.apply()
@@ -155,11 +191,20 @@ private fun HeadsetControls(visible: Boolean, audio: AudioManager) {
             prefs.edit().remove("media").putLong("mediaChange", System.nanoTime()).apply()
         }) { Text("Вернуть системный выход") }
     }
-    if (output != null) OutlinedButton(enabled = check == null, onClick = {
+    if (output != null) OutlinedButton(enabled = check == null && call == null, onClick = {
         result = ""; check = Check(false, output)
     }) { Text("Проверить звук") }
-    PortList("Голосовая связь", voice, mic, voiceKey, check == null) { choose("voice", it) }
-    if (mic != null) OutlinedButton(enabled = check == null, onClick = {
+    PortList("Голосовая связь", voice, mic, voiceKey, check == null && call == null) { choose("voice", it) }
+    Text("Звонки CarPlay через гарнитуру", style = MaterialTheme.typography.titleMedium)
+    Text("Выберите голосовой профиль FODSPORTS (SCO или LE Audio). При звонке кнопка гарнитуры отвечает и завершает разговор. Голос передаётся на iPhone без сохранения записи.")
+    OutlinedButton(enabled = calls || (mic != null && check == null && call == null), onClick = {
+        if (calls) enableCalls(false)
+        else callPermissions.launch(if (Build.VERSION.SDK_INT >= 31)
+            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT)
+            else arrayOf(Manifest.permission.RECORD_AUDIO))
+    }) { Text(if (calls) "Отключить звонки CarPlay" else "Включить звонки CarPlay") }
+    if (calls && voiceStatus.isNotEmpty()) Text(voiceStatus)
+    if (mic != null) OutlinedButton(enabled = check == null && call == null, onClick = {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             result = ""; check = Check(true, mic)
         } else {
